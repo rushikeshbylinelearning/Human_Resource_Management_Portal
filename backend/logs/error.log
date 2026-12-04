@@ -528,3 +528,57 @@
   level: 'error',
   timestamp: '2026-09-29 14:56:29'
 }
+{
+  service: 'attendance-system',
+  message: 'Application Error Validation failed',
+  stack: 'Error: Validation failed\n' +
+    '    at handleValidationErrors (D:\\Zip 4\\attendance-system\\backend\\middleware\\validation.js:15:14)\n' +
+    '    at Layer.handleRequest (D:\\Zip 4\\attendance-system\\backend\\node_modules\\router\\lib\\layer.js:152:17)\n' +
+    '    at next (D:\\Zip 4\\attendance-system\\backend\\node_modules\\router\\lib\\route.js:157:13)\n' +
+    '    at middleware (D:\\Zip 4\\attendance-system\\backend\\node_modules\\express-validator\\lib\\middlewares\\check.js:16:13)\n' +
+    '    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)',
+  errors: [
+    {
+      field: 'password',
+      message: 'Password must be at least 6 characters long',
+      value: '2019'
+    }
+  ],
+  body: {
+    email: 'Namrata.G@bylinelearning.com',
+    password: '2019',
+    latitude: 18.565315954077253,
+    longitude: 73.76646239163091
+  },
+  params: [Object: null prototype] {},
+  query: [Object: null prototype] {},
+  level: 'error',
+  timestamp: '2026-11-28 16:21:32'
+}
+{
+  service: 'attendance-system',
+  message: 'Application Error Validation failed',
+  stack: 'Error: Validation failed\n' +
+    '    at handleValidationErrors (D:\\Zip 4\\attendance-system\\backend\\middleware\\validation.js:15:14)\n' +
+    '    at Layer.handleRequest (D:\\Zip 4\\attendance-system\\backend\\node_modules\\router\\lib\\layer.js:152:17)\n' +
+    '    at next (D:\\Zip 4\\attendance-system\\backend\\node_modules\\router\\lib\\route.js:157:13)\n' +
+    '    at middleware (D:\\Zip 4\\attendance-system\\backend\\node_modules\\express-validator\\lib\\middlewares\\check.js:16:13)\n' +
+    '    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)',
+  errors: [
+    {
+      field: 'password',
+      message: 'Password must be at least 6 characters long',
+      value: '2019'
+    }
+  ],
+  body: {
+    email: 'Namrata.G@bylinelearning.com',
+    password: '2019',
+    latitude: 18.565315954077253,
+    longitude: 73.76646239163091
+  },
+  params: [Object: null prototype] {},
+  query: [Object: null prototype] {},
+  level: 'error',
+  timestamp: '2026-11-28 16:21:32'
+}

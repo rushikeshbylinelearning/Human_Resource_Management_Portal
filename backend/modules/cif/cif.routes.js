@@ -3,6 +3,13 @@ const router = express.Router();
 const cifController = require('./cif.controller');
 const authenticateToken = require('../../middleware/authenticateToken');
 const uploadCIFAttachmentGridFS = require('../../middleware/uploadCIFAttachmentGridFS');
+const { requireFinePermission } = require('../../middleware/requireFinePermission');
+
+// Phase 3 RBAC: fine-grained gates (applied after router-level Admin/HR gate)
+const requireCifView = requireFinePermission('cif.view');
+const requireCifManage = requireFinePermission('cif.manage');
+const requireCifExport = requireFinePermission('cif.export');
+const requireCifArchive = requireFinePermission('cif.archive');
 
 // Role check middleware - only Admin and HR
 const checkCIFAccess = (req, res, next) => {
@@ -15,44 +22,35 @@ const checkCIFAccess = (req, res, next) => {
   next();
 };
 
-// Super Admin only middleware (Phase 3)
-const checkSuperAdminAccess = (req, res, next) => {
-  if (!req.user || req.user.role !== 'super_admin') {
-    return res.status(403).json({ error: 'Access denied. Super Admin role required.' });
-  }
-  
-  next();
-};
-
 // Apply auth and role check to all routes
 router.use(authenticateToken);
 router.use(checkCIFAccess);
 
 // Routes
-router.get('/', cifController.getCIFList);
-router.get('/stats', cifController.getCIFStats);
+router.get('/', requireCifView, cifController.getCIFList);
+router.get('/stats', requireCifView, cifController.getCIFStats);
 
-// Phase 3: Analytics & Advanced Features
-router.get('/analytics', cifController.getCIFAnalytics);
-router.get('/risk-heatmap', cifController.getRiskHeatmap);
-router.get('/export', checkSuperAdminAccess, cifController.exportCIF);
-router.post('/archive-old', checkSuperAdminAccess, cifController.archiveOldRecords);
+// Phase 3/5: Analytics & Advanced Features — export/archive via fine perms (no phantom super_admin)
+router.get('/analytics', requireCifView, cifController.getCIFAnalytics);
+router.get('/risk-heatmap', requireCifView, cifController.getRiskHeatmap);
+router.get('/export', requireCifExport, cifController.exportCIF);
+router.post('/archive-old', requireCifArchive, cifController.archiveOldRecords);
 
-router.get('/employees-with-cif', cifController.getEmployeesWithCIF);
-router.get('/employee/:employeeId', cifController.getEmployeeDetails);
-router.get('/employee-summary/:employeeId', cifController.getEmployeeSummary);
-router.get('/:id', cifController.getCIFById);
-router.get('/:id/audit', cifController.getAuditLogs);
+router.get('/employees-with-cif', requireCifView, cifController.getEmployeesWithCIF);
+router.get('/employee/:employeeId', requireCifView, cifController.getEmployeeDetails);
+router.get('/employee-summary/:employeeId', requireCifView, cifController.getEmployeeSummary);
+router.get('/:id', requireCifView, cifController.getCIFById);
+router.get('/:id/audit', requireCifView, cifController.getAuditLogs);
 
 // Attachment routes
-router.post('/:cifId/attachments', uploadCIFAttachmentGridFS, cifController.uploadAttachments);
-router.get('/:cifId/attachments', cifController.getAttachments);
-router.get('/attachments/:attachmentId/download', cifController.downloadAttachment);
-router.delete('/attachments/:attachmentId', cifController.deleteAttachment);
+router.post('/:cifId/attachments', requireCifManage, uploadCIFAttachmentGridFS, cifController.uploadAttachments);
+router.get('/:cifId/attachments', requireCifView, cifController.getAttachments);
+router.get('/attachments/:attachmentId/download', requireCifView, cifController.downloadAttachment);
+router.delete('/attachments/:attachmentId', requireCifManage, cifController.deleteAttachment);
 
-router.post('/', cifController.createCIF);
-router.put('/:id', cifController.updateCIF);
-router.patch('/:id/status', cifController.changeStatus);
-router.delete('/:id', cifController.deleteCIF);
+router.post('/', requireCifManage, cifController.createCIF);
+router.put('/:id', requireCifManage, cifController.updateCIF);
+router.patch('/:id/status', requireCifManage, cifController.changeStatus);
+router.delete('/:id', requireCifManage, cifController.deleteCIF);
 
 module.exports = router;

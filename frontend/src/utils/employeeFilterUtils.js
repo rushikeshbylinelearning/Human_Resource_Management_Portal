@@ -1,5 +1,7 @@
 // frontend/src/utils/employeeFilterUtils.js
 
+import { isInternLike } from './roleUtils';
+
 /**
  * Filters out Admin accounts and inactive/deactivated employees from employee lists.
  * This is a defensive filter to ensure Admin and inactive users never appear in employee lists,
@@ -47,7 +49,8 @@ export const filterEmployeesByRole = (employees, role) => {
         // Exclude inactive/deactivated users
         if (emp.isActive === false) return false;
         
-        // Filter by specified role
+        // Filter by specified role (Intern includes typed intern roles)
+        if (role === 'Intern') return isInternLike(emp.role);
         return emp.role === role;
     });
 };

@@ -78,9 +78,11 @@ export const getDisplayStatus = (log, holidayInfo = null, leaveInfo = null) => {
     // Format status for display based on backend flags
     let displayStatus = backendStatus;
     
-    // Holiday takes highest priority (backend already resolved this)
-    if (log.isHoliday || holidayInfo) {
-        const holidayName = holidayInfo?.name || 'Holiday';
+    // Holiday takes highest priority (backend already resolved this).
+    // overrideType covers an admin holiday override even if a caller omitted isHoliday.
+    const isHolidayOverride = log.overrideType === 'holiday' || log.adminOverride === 'Override Holiday';
+    if (log.isHoliday || holidayInfo || log.attendanceStatus === 'Holiday' || isHolidayOverride) {
+        const holidayName = holidayInfo?.name || String(log.overrideHolidayName || '').trim() || 'Holiday';
         return {
             status: `Holiday - ${holidayName}`,
             color: '#9c27b0',

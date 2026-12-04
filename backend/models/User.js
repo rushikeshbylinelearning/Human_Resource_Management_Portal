@@ -6,7 +6,20 @@ const userSchema = new mongoose.Schema({
   fullName: { type: String, required: true },
   email: { type: String, required: true, unique: true },
   passwordHash: { type: String, required: true },
-  role: { type: String, enum: ['Admin', 'HR', 'Employee', 'Intern', 'Operations'], default: 'Employee' },
+  role: {
+    type: String,
+    enum: [
+      'Admin',
+      'HR',
+      'Employee',
+      'Intern',
+      'Operations Intern',
+      'Management Intern',
+      'HR Intern',
+      'Operations',
+    ],
+    default: 'Employee',
+  },
   authMethod: { type: String, enum: ['local', 'SSO'], default: 'local' },
   domain: { type: String },
   designation: { type: String },
@@ -79,6 +92,68 @@ const userSchema = new mongoose.Schema({
   internshipDurationMonths: { 
     type: Number, 
     default: null 
+  },
+  // Optional lifecycle dates. Null means "use the legacy fallback" (joining date + default duration).
+  // joiningDate is never rewritten by conversion or confirmation.
+  internshipStartDate: { type: Date, default: null },
+  internshipEndDate: { type: Date, default: null },
+  internshipOriginalEndDate: { type: Date, default: null },
+  internshipEndLocked: { type: Boolean, default: false },
+  internshipDecision: { type: String, default: null },
+  internshipCompletedAt: { type: Date, default: null },
+  internshipDiscontinuedAt: { type: Date, default: null },
+  probationEndLocked: { type: Boolean, default: false },
+  probationOriginalEndDate: { type: Date, default: null },
+  probationDecision: { type: String, default: null },
+  probationUnsuccessfulAt: { type: Date, default: null },
+  hrResponsiblePerson: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+  hrIntern: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User',
+    default: null,
+    set: (value) => (value === '' || value === undefined ? null : value),
+  },
+  mentor: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+  lifecycleReview: {
+    kind: { type: String, default: null },
+    endKey: { type: String, default: null },
+    status: { type: String, default: null },
+    remarks: { type: String, default: '' },
+    by: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    at: { type: Date, default: null },
+  },
+  scheduledLifecycleNotices: {
+    type: [{
+      id: { type: String },
+      kind: { type: String },
+      endKey: { type: String },
+      noticeType: { type: String },
+      message: { type: String },
+      scheduledAt: { type: Date },
+      timezone: { type: String, default: 'Asia/Kolkata' },
+      status: { type: String, default: 'Scheduled' },
+      attempts: { type: Number, default: 0 },
+      createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+      updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+      deliveredAt: { type: Date, default: null },
+      failureReason: { type: String, default: '' },
+      recipientId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    }],
+    default: [],
+  },
+  confirmationWelcomeSentAt: { type: Date, default: null },
+  lifecycleHistory: {
+    type: [{
+      action: { type: String },
+      at: { type: Date },
+      by: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+      byName: { type: String },
+      note: { type: String },
+      previousEndDate: { type: String },
+      newEndDate: { type: String },
+      metadata: { type: mongoose.Schema.Types.Mixed },
+    }],
+    default: [],
   },
   workingDays: {
     type: [String],
@@ -238,7 +313,28 @@ const userSchema = new mongoose.Schema({
   dashboardAccess: {
     hr: { type: Boolean, default: false },
     it: { type: Boolean, default: false }
-  }
+  },
+
+  // --- RBAC (Phase 1) ---
+  // `role` string remains the legacy display/compat mirror until cutover.
+  // AuthorizationService prefers primaryRoleId when set.
+  primaryRoleId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Role',
+    default: null,
+    index: true,
+  },
+  permissionOverrides: {
+    type: [{
+      key: { type: String, required: true },
+      effect: { type: String, enum: ['allow', 'deny'], required: true },
+      reason: { type: String, default: '' },
+      updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+      updatedAt: { type: Date, default: Date.now },
+    }],
+    default: [],
+  },
+  permissionVersion: { type: Number, default: 0 },
 }, { timestamps: true });
 
 // ── PERFORMANCE INDEXES ──────────────────────────────────────────────────────

@@ -619,6 +619,7 @@ async function emitTeaBreakStarted(teaPayload, initiatedByUserId = null) {
       getClockedInEmployeeIds,
       computeTeaBreakTiming,
       buildTeaBreakActivePayload,
+      invalidateActiveTeaBreakCache,
     } = require("../services/teaBreakService");
     const NewNotificationService = require("../services/NewNotificationService");
     const AnnouncementMessage = require("../models/AnnouncementMessage");
@@ -627,10 +628,16 @@ async function emitTeaBreakStarted(teaPayload, initiatedByUserId = null) {
     const announcementId =
       teaPayload.announcementId?.toString?.() ?? String(teaPayload.announcementId ?? "");
 
-    const announcement = await AnnouncementMessage.findById(announcementId)
-      .select("teaBreakStartedAt teaBreakType sender")
-      .populate("sender", "_id")
-      .lean();
+    // Drop any cached "no break / previous break" before clients ask who is active.
+    invalidateActiveTeaBreakCache();
+
+    const [announcement, clockedInIds] = await Promise.all([
+      AnnouncementMessage.findById(announcementId)
+        .select("teaBreakStartedAt teaBreakType sender")
+        .populate("sender", "_id")
+        .lean(),
+      getClockedInEmployeeIds(),
+    ]);
 
     if (!announcement?.teaBreakStartedAt) {
       console.error("[Announcements] tea_break_started: announcement not found", announcementId);
@@ -644,46 +651,29 @@ async function emitTeaBreakStarted(teaPayload, initiatedByUserId = null) {
       initiatorId
     );
 
-    // Admin announcement channel banner (all users — no timer/toast)
-    io.to("announcements").emit("tea_break_started", normalizedPayload);
-
-    const clockedInIds = await getClockedInEmployeeIds();
+    // Checked-in people get the desktop toast on their own room.
+    // Everyone else gets a banner-only event and must not refetch /tea-break/active.
     const payloadForEmployees = { ...normalizedPayload, clockedInEligible: true };
+    const bannerPayload = { ...normalizedPayload, bannerOnly: true };
 
     for (const userId of clockedInIds) {
       io.to(`user_${userId}`).emit("tea_break_started", payloadForEmployees);
     }
+    io.to("announcements").emit("tea_break_started", bannerPayload);
 
-    // Persist in-app notifications (drawer) after emitting — deliberately not awaited
-    // before this function returns so the socket broadcast is never held up by DB writes.
     const notifyTargets = clockedInIds.filter(
       (userId) => !initiatorId || userId !== initiatorId
     );
-    Promise.allSettled(
-      notifyTargets.map((userId) =>
-        NewNotificationService.notifyTeaBreakStarted(
-          userId,
-          normalizedPayload.teaBreakType,
-          announcementId,
-          initiatorId
-        )
-      )
-    ).then((notifyResults) => {
-      const notified = notifyResults.filter((r) => r.status === "fulfilled").length;
-      notifyResults
-        .filter((r) => r.status === "rejected")
-        .forEach((r) =>
-          console.error("[Announcements] tea break notification failed:", r.reason?.message || r.reason)
-        );
-      io.fetchSockets().then((sockets) => {
-        console.log(
-          `[Announcements] tea_break_started (${sockets.length} socket(s), ${clockedInIds.length} clocked-in, ${notified} notified, initiator excluded: ${initiatorId || "none"}) announcement ${announcementId}, remainingSeconds=${timing.remainingSeconds}`
-        );
-      }).catch(() => {
-        console.log(
-          `[Announcements] tea_break_started (${clockedInIds.length} clocked-in, ${notified} notified) announcement ${announcementId}`
-        );
-      });
+
+    NewNotificationService.notifyTeaBreakStartedMany(
+      notifyTargets,
+      normalizedPayload.teaBreakType,
+      announcementId,
+      initiatorId
+    ).then((created) => {
+      console.log(
+        `[Announcements] tea_break_started (${clockedInIds.length} clocked-in, ${created?.length || 0} notified, initiator excluded: ${initiatorId || "none"}) announcement ${announcementId}, remainingSeconds=${timing.remainingSeconds}`
+      );
     }).catch((err) => {
       console.error("[Announcements] tea break notification batch failed:", err.message);
     });

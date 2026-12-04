@@ -11,6 +11,7 @@ const { getPolicyBucket } = require('../db');
 const crypto = require('crypto');
 
 const { BUILT_IN_TYPES } = require('../models/DocumentTemplate');
+const { overlayAuthoritativeProbationDates } = require('../services/employmentLifecycleService');
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -415,6 +416,7 @@ exports.getPreviewContext = async (req, res) => {
         }
 
         const reportingPersonName = employee.reportingPerson?.fullName || '';
+        await overlayAuthoritativeProbationDates(employee);
         const context = buildEmployeeContext(employee, reportingPersonName);
 
         // Build field values for the frontend form.
@@ -484,6 +486,7 @@ exports.generatePreview = async (req, res) => {
 
         const values = fieldValues || {};
         const reportingPersonName = employee.reportingPerson?.fullName || '';
+        await overlayAuthoritativeProbationDates(employee);
         const employeeContext = buildEmployeeContext(employee, reportingPersonName);
 
         // Validate required fields — skip fields that are auto-filled from the employee
@@ -610,6 +613,7 @@ exports.assignFromTemplate = async (req, res) => {
                 const formValues = (fieldValuesByEmployee && fieldValuesByEmployee[empId]) || {};
 
                 const reportingPersonName = employee.reportingPerson?.fullName || '';
+                await overlayAuthoritativeProbationDates(employee);
                 const employeeContext = buildEmployeeContext(employee, reportingPersonName);
 
                 // Validate required fields — skip auto-filled fields since those are

@@ -8,6 +8,9 @@ const mongoose = require('mongoose');
 
 const authenticateToken = require('../../middleware/authenticateToken');
 const isAdminOrHr = require('../../middleware/requireAdminOrHr');
+const { requireFinePermission } = require('../../middleware/requireFinePermission');
+const requireExtraBreakDecide = requireFinePermission('attendance.break.extra.decide');
+const requireEarlyCheckoutDecide = requireFinePermission('attendance.early_checkout.decide');
 
 const User = require('../../models/User');
 const ExtraBreakRequest = require('../../models/ExtraBreakRequest');
@@ -19,7 +22,7 @@ const { getTodayISTKey } = require('../../utils/istTime');
 
 // --- EXTRA BREAK & HOLIDAY ROUTES ---
 
-router.patch('/breaks/extra/:requestId/status', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.patch('/breaks/extra/:requestId/status', [authenticateToken, isAdminOrHr, requireExtraBreakDecide], async (req, res) => {
     const { requestId } = req.params;
     const { status } = req.body;
     const adminUserId = req.user.userId;
@@ -45,6 +48,22 @@ router.patch('/breaks/extra/:requestId/status', [authenticateToken, isAdminOrHr]
         const cacheService = require('../../services/cacheService');
         const today = getTodayISTKey();
         cacheService.invalidateDashboard(today);
+
+        try {
+            const { getIO } = require('../../socketManager');
+            const io = getIO();
+            if (io) {
+                io.emit('attendance_log_updated', {
+                    logId: request.attendanceLog,
+                    userId: request.user,
+                    attendanceDate: today,
+                    timestamp: new Date().toISOString(),
+                    message: `Extra break request ${status.toLowerCase()}`
+                });
+            }
+        } catch (socketError) {
+            console.error('Failed to emit Socket.IO event:', socketError);
+        }
 
         const user = await User.findById(request.user);
         if (user) {
@@ -85,7 +104,7 @@ router.patch('/breaks/extra/:requestId/status', [authenticateToken, isAdminOrHr]
 // --- EARLY CHECKOUT REQUESTS (Admin approval workflow) ---
 
 // GET /api/admin/early-checkout-requests/:id - Lightweight ECR details only (for approval modal; no full attendance/employee)
-router.get('/early-checkout-requests/:id', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.get('/early-checkout-requests/:id', [authenticateToken, isAdminOrHr, requireEarlyCheckoutDecide], async (req, res) => {
     const { id } = req.params;
     if (!mongoose.Types.ObjectId.isValid(id)) {
         return res.status(400).json({ error: 'Invalid request ID.' });
@@ -127,7 +146,7 @@ router.get('/early-checkout-requests/:id', [authenticateToken, isAdminOrHr], asy
 });
 
 // GET /api/admin/early-checkout-requests - List pending (and optionally recent) early checkout requests
-router.get('/early-checkout-requests', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.get('/early-checkout-requests', [authenticateToken, isAdminOrHr, requireEarlyCheckoutDecide], async (req, res) => {
     try {
         const status = req.query.status || 'Pending';
         const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 20));
@@ -146,7 +165,7 @@ router.get('/early-checkout-requests', [authenticateToken, isAdminOrHr], async (
 });
 
 // POST /api/admin/early-checkout-requests/:id/approve - Approve and perform checkout
-router.post('/early-checkout-requests/:id/approve', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.post('/early-checkout-requests/:id/approve', [authenticateToken, isAdminOrHr, requireEarlyCheckoutDecide], async (req, res) => {
     const { id } = req.params;
     const adminUserId = req.user.userId;
     if (!mongoose.Types.ObjectId.isValid(id)) {
@@ -167,7 +186,7 @@ router.post('/early-checkout-requests/:id/approve', [authenticateToken, isAdminO
 });
 
 // POST /api/admin/early-checkout-requests/:id/reject - Reject request (employee stays clocked in)
-router.post('/early-checkout-requests/:id/reject', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.post('/early-checkout-requests/:id/reject', [authenticateToken, isAdminOrHr, requireEarlyCheckoutDecide], async (req, res) => {
     const { id } = req.params;
     const { rejectionNote } = req.body || {};
     const adminUserId = req.user.userId;
@@ -189,10 +208,28 @@ router.post('/early-checkout-requests/:id/reject', [authenticateToken, isAdminOr
             typeof rejectionNote === 'string' ? rejectionNote.trim() : null
         ).catch(() => {});
         const cacheService = require('../../services/cacheService');
-        cacheService.invalidateDashboard(getTodayISTKey());
+        const today = getTodayISTKey();
+        cacheService.invalidateDashboard(today);
         const cache = require('../../utils/cache');
         const log = await AttendanceLog.findById(request.attendanceLog).select('attendanceDate').lean();
         if (log) cache.delete(`employee_dashboard:${request.employee}:${log.attendanceDate}`);
+
+        try {
+            const { getIO } = require('../../socketManager');
+            const io = getIO();
+            if (io) {
+                io.emit('attendance_log_updated', {
+                    logId: request.attendanceLog,
+                    userId: request.employee,
+                    attendanceDate: today,
+                    timestamp: new Date().toISOString(),
+                    message: 'Early checkout request rejected'
+                });
+            }
+        } catch (socketError) {
+            console.error('Failed to emit Socket.IO event:', socketError);
+        }
+
         res.json({ message: 'Early checkout request rejected.' });
     } catch (err) {
         console.error('Error rejecting early checkout:', err);

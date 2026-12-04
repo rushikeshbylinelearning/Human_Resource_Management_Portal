@@ -14,6 +14,11 @@ const Setting = require('../models/Setting');
 // --- Services ---
 const { sendEmail } = require('../services/mailService');
 const { syncOrgFields } = require('../utils/syncOrgFields');
+const lifecycle = require('../services/employmentLifecycleService');
+const { assertCanAssignRole } = require('../utils/roleAssignmentGuard');
+const AuthorizationService = require('../services/AuthorizationService');
+const { findDeniedEmployeeFields } = require('../rbac/employeeFieldPermissions');
+const { requireFinePermission } = require('../middleware/requireFinePermission');
 
 const toPlainObject = (value) => {
     if (!value) return {};
@@ -108,7 +113,7 @@ const sendEmploymentStatusChangeNotification = async (employee, oldStatus, newSt
 };
 
 // GET /api/admin/employees
-router.get('/', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.get('/', [authenticateToken, isAdminOrHr, requireFinePermission('employee.view')], async (req, res) => {
     try {
         const getAllEmployees = req.query.all === 'true';
         const includeInactive = req.query.includeInactive === 'true';
@@ -117,10 +122,12 @@ router.get('/', [authenticateToken, isAdminOrHr], async (req, res) => {
         
         // --- START OF FIX: Ensure leave balances are always included ---
         // Both `all=true` and paginated requests now include these critical fields.
-        const fieldsToSelect = '_id fullName employeeCode alternateSaturdayPolicy shiftGroup department domain designation email leaveBalances leaveEntitlements isActive role joiningDate profileImageUrl employmentStatus probationStatus personalDetails identityDetails reportingPerson';
+        const fieldsToSelect = '_id fullName employeeCode alternateSaturdayPolicy shiftGroup department domain designation email leaveBalances leaveEntitlements isActive role joiningDate profileImageUrl employmentStatus probationStatus probationDurationMonths internshipDurationMonths personalDetails identityDetails reportingPerson';
 
-        // Filter: Exclude Admin role; handle status filtering
-        let employeeQuery = { role: { $ne: 'Admin' } };
+        // Filter: Exclude Admin by default (leave/attendance pickers). Employees directory
+        // passes includeAdmins=true so role promotions/demotions remain visible & editable.
+        const includeAdmins = req.query.includeAdmins === 'true';
+        let employeeQuery = includeAdmins ? {} : { role: { $ne: 'Admin' } };
         
         // Handle status filter (takes precedence over includeInactive)
         if (statusFilter === 'active') {
@@ -258,7 +265,7 @@ router.get('/', [authenticateToken, isAdminOrHr], async (req, res) => {
 });
 
 // GET /api/admin/employees/org-options
-router.get('/org-options', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.get('/org-options', [authenticateToken, isAdminOrHr, requireFinePermission('employee.org_options.view')], async (req, res) => {
     try {
         await backfillMissingOrgFields();
         const [departments, designations, domains] = await Promise.all([
@@ -282,15 +289,19 @@ router.get('/org-options', [authenticateToken, isAdminOrHr], async (req, res) =>
 });
 
 // POST /api/admin/employees
-router.post('/', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.post('/', [authenticateToken, isAdminOrHr, requireFinePermission('employee.create')], async (req, res) => {
     const { 
         employeeCode, fullName, email, password, role, domain, designation, 
         department, joiningDate, shiftGroup, alternateSaturdayPolicy,
-        employmentStatus, leaveBalances, internshipDurationMonths, workingDays,
+        employmentStatus, leaveBalances, internshipDurationMonths, probationDurationMonths, workingDays,
         personalDetails, identityDetails, reportingPerson
     } = req.body;
     if (!employeeCode || !fullName || !email || !password) {
         return res.status(400).json({ error: 'Employee Code, Name, Email, and Password are required.' });
+    }
+    const roleAssign = assertCanAssignRole(req.user.role, role);
+    if (!roleAssign.ok) {
+        return res.status(roleAssign.status).json({ error: roleAssign.error });
     }
     try {
         const passwordHash = await bcrypt.hash(password, SALT_ROUNDS);
@@ -308,21 +319,44 @@ router.post('/', [authenticateToken, isAdminOrHr], async (req, res) => {
             }
         }
         
+        const lifecycleDefaults = await lifecycle.applyCreateDefaults({
+            employmentStatus,
+            employeeType: employmentStatus === 'Intern' ? 'Intern' : 'On-Role',
+            internshipDurationMonths,
+            probationDurationMonths,
+            joiningDate,
+        });
+        const assignedRole = role || 'Employee';
+        const primaryRoleId = await AuthorizationService.resolvePrimaryRoleIdForLegacyRole(assignedRole);
         const newUser = new User({ 
             employeeCode, 
             fullName, 
             email: emailToSave, // Save exactly as typed
             passwordHash, 
-            role, 
+            role: assignedRole,
+            primaryRoleId: primaryRoleId || undefined,
+            permissionVersion: 1,
             domain: orgFields.domain,
             designation: orgFields.designation, 
             department: orgFields.department, 
             joiningDate, 
             shiftGroup: shiftGroup || null,
             alternateSaturdayPolicy,
-            employmentStatus,
+            employmentStatus: lifecycleDefaults.employmentStatus || employmentStatus,
+            employeeType: lifecycleDefaults.employeeType,
+            probationStatus: lifecycleDefaults.probationStatus,
+            probationDurationMonths: lifecycleDefaults.probationDurationMonths,
+            probationStartDate: lifecycleDefaults.probationStartDate,
+            probationEndDate: lifecycleDefaults.probationEndDate,
+            probationDecision: lifecycleDefaults.probationDecision,
+            probationEndLocked: lifecycleDefaults.probationEndLocked,
             leaveBalances,
-            internshipDurationMonths: employmentStatus === 'Intern' ? internshipDurationMonths : null,
+            internshipDurationMonths: lifecycleDefaults.internshipDurationMonths,
+            internshipStartDate: lifecycleDefaults.internshipStartDate,
+            internshipEndDate: lifecycleDefaults.internshipEndDate,
+            internshipOriginalEndDate: lifecycleDefaults.internshipOriginalEndDate,
+            internshipDecision: lifecycleDefaults.internshipDecision,
+            internshipEndLocked: lifecycleDefaults.internshipEndLocked,
             workingDays,
             // Add new fields
             personalDetails: personalDetails || {},
@@ -333,6 +367,7 @@ router.post('/', [authenticateToken, isAdminOrHr], async (req, res) => {
         res.status(201).json({ message: 'Employee created successfully!' });
     } catch (error) {
         if (error.code === 11000) { return res.status(409).json({ error: 'Employee with this email or code already exists.' });}
+        if (error.statusCode) return res.status(error.statusCode).json({ error: error.message });
         console.error('Create Employee Error:', error);
         res.status(500).json({ error: 'Internal server error' });
     }
@@ -345,7 +380,7 @@ router.put('/:id', [authenticateToken, isAdminOrHr], async (req, res) => {
     const {
         employeeCode, fullName, email, role, domain, designation, department,
         joiningDate, shiftGroup, isActive, alternateSaturdayPolicy,
-        employmentStatus, leaveBalances, internshipDurationMonths, workingDays,
+        employmentStatus, leaveBalances, internshipDurationMonths, probationDurationMonths, workingDays,
         password, personalDetails, identityDetails, reportingPerson
     } = body;
 
@@ -353,6 +388,31 @@ router.put('/:id', [authenticateToken, isAdminOrHr], async (req, res) => {
         const currentEmployee = await User.findById(id);
         if (!currentEmployee) {
             return res.status(404).json({ error: 'Employee not found.' });
+        }
+
+        if (role !== undefined) {
+            const roleAssign = assertCanAssignRole(req.user.role, role);
+            if (!roleAssign.ok) {
+                return res.status(roleAssign.status).json({ error: roleAssign.error });
+            }
+        }
+
+        // Phase 2: field-level permission checks (HR least privilege)
+        try {
+            const { permissions } = await AuthorizationService.getEffectivePermissions(req.user.userId);
+            const deniedFields = findDeniedEmployeeFields(permissions, body);
+            if (deniedFields.length > 0) {
+                return res.status(403).json({
+                    error: 'You do not have permission to update one or more fields.',
+                    code: 'FORBIDDEN_EMPLOYEE_FIELDS',
+                    denied: deniedFields,
+                });
+            }
+        } catch (error) {
+            return res.status(error.status || 503).json({
+                error: error.message || 'Authorization unavailable.',
+                code: error.code || 'AUTHZ_UNAVAILABLE',
+            });
         }
 
         const updateData = {};
@@ -364,6 +424,14 @@ router.put('/:id', [authenticateToken, isAdminOrHr], async (req, res) => {
         assignIfPresent('fullName', fullName);
         assignIfPresent('role', role);
         assignIfPresent('joiningDate', joiningDate);
+
+        if (role !== undefined && role !== currentEmployee.role) {
+            const primaryRoleId = await AuthorizationService.resolvePrimaryRoleIdForLegacyRole(role);
+            if (primaryRoleId) {
+                updateData.primaryRoleId = primaryRoleId;
+            }
+            updateData.permissionVersion = (currentEmployee.permissionVersion || 0) + 1;
+        }
         assignIfPresent('isActive', isActive);
         assignIfPresent('alternateSaturdayPolicy', alternateSaturdayPolicy);
         assignIfPresent('employmentStatus', employmentStatus);
@@ -416,13 +484,11 @@ router.put('/:id', [authenticateToken, isAdminOrHr], async (req, res) => {
             };
         }
 
-        if (employmentStatus !== undefined) {
-            updateData.internshipDurationMonths = employmentStatus === 'Intern'
-                ? (internshipDurationMonths ?? currentEmployee.internshipDurationMonths)
-                : null;
-        } else if (internshipDurationMonths !== undefined) {
-            updateData.internshipDurationMonths = internshipDurationMonths;
-        }
+        Object.assign(updateData, lifecycle.applyDurationUpdate(currentEmployee, {
+            employmentStatus,
+            internshipDurationMonths,
+            probationDurationMonths,
+        }));
 
         if (department !== undefined || domain !== undefined || designation !== undefined) {
             const orgFields = syncOrgFields({
@@ -445,6 +511,23 @@ router.put('/:id', [authenticateToken, isAdminOrHr], async (req, res) => {
 
         const result = await User.findByIdAndUpdate(id, updateData, { new: true });
         if (!result) { return res.status(404).json({ error: 'Employee not found.' });}
+
+        if (role !== undefined && role !== currentEmployee.role) {
+            AuthorizationService.invalidateUserPermissions(id);
+            try {
+                const { getIO } = require('../socketManager');
+                const io = getIO();
+                if (io) {
+                    io.emit('permissions_updated', {
+                        userId: result._id,
+                        message: `Your role was updated to ${role}. Refreshing your access…`,
+                        timestamp: new Date().toISOString(),
+                    });
+                }
+            } catch (socketError) {
+                console.error('Failed to emit permissions_updated after role change:', socketError);
+            }
+        }
 
         if (reportingPerson !== undefined &&
             currentEmployee.reportingPerson?.toString() !== (reportingPerson?.toString() || undefined)) {
@@ -495,9 +578,28 @@ router.put('/:id', [authenticateToken, isAdminOrHr], async (req, res) => {
             }
         }
 
-        res.json({ message: 'Employee updated successfully.' });
+        res.json({
+            message: role !== undefined && role !== currentEmployee.role
+                ? `Employee updated. Role changed to ${role}.`
+                : 'Employee updated successfully.',
+            employee: {
+                _id: result._id,
+                fullName: result.fullName,
+                employeeCode: result.employeeCode,
+                email: result.email,
+                role: result.role,
+                primaryRoleId: result.primaryRoleId,
+                isActive: result.isActive,
+                employmentStatus: result.employmentStatus,
+                department: result.department,
+                designation: result.designation,
+            },
+            roleChanged: role !== undefined && role !== currentEmployee.role,
+            previousRole: currentEmployee.role,
+        });
     } catch (error) {
         if (error.code === 11000) { return res.status(409).json({ error: 'Employee with this email or code already exists.' });}
+        if (error.statusCode) return res.status(error.statusCode).json({ error: error.message });
         console.error('Update Employee Error:', error);
         res.status(500).json({ error: 'Internal server error' });
     }
@@ -505,7 +607,7 @@ router.put('/:id', [authenticateToken, isAdminOrHr], async (req, res) => {
 
 
 // PATCH /api/admin/employees/:id/shift
-router.patch('/:id/shift', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.patch('/:id/shift', [authenticateToken, isAdminOrHr, requireFinePermission('employee.shift.update')], async (req, res) => {
     const { id } = req.params;
     const { shiftGroup } = req.body;
 
@@ -524,7 +626,7 @@ router.patch('/:id/shift', [authenticateToken, isAdminOrHr], async (req, res) =>
 });
 
 // PATCH /api/admin/employees/:id/saturday-policy
-router.patch('/:id/saturday-policy', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.patch('/:id/saturday-policy', [authenticateToken, isAdminOrHr, requireFinePermission('employee.shift.update')], async (req, res) => {
     const { id } = req.params;
     const { newPolicy } = req.body;
 
@@ -580,7 +682,7 @@ router.patch('/:id/saturday-policy', [authenticateToken, isAdminOrHr], async (re
 });
 
 // DELETE /api/admin/employees/:id
-router.delete('/:id', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.delete('/:id', [authenticateToken, isAdminOrHr, requireFinePermission('employee.delete')], async (req, res) => {
     const { id } = req.params;
     try {
         const result = await User.findByIdAndDelete(id);
@@ -593,7 +695,7 @@ router.delete('/:id', [authenticateToken, isAdminOrHr], async (req, res) => {
 });
 
 // POST /api/admin/employees/:id/probation-settings
-router.post('/:id/probation-settings', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.post('/:id/probation-settings', [authenticateToken, isAdminOrHr, requireFinePermission('employee.probation.configure')], async (req, res) => {
     const { id } = req.params;
     const { 
         employeeType, 
@@ -603,49 +705,12 @@ router.post('/:id/probation-settings', [authenticateToken, isAdminOrHr], async (
     } = req.body;
 
     try {
-        const employee = await User.findById(id);
-        if (!employee) {
-            return res.status(404).json({ error: 'Employee not found.' });
-        }
-
-        const updateData = {};
-        
-        // Update employee type
-        if (employeeType) {
-            updateData.employeeType = employeeType;
-        }
-
-        // Update probation status
-        if (probationStatus) {
-            updateData.probationStatus = probationStatus;
-        }
-
-        // Handle conversion from Intern to On-Role
-        // NOTE: Company policy is 6 calendar months probation from joining date (not conversion date)
-        // This setting is kept for backward compatibility but probation calculation uses joining date
-        if (conversionDate && probationDurationMonths) {
-            const convDate = new Date(conversionDate);
-            updateData.conversionDate = convDate;
-            updateData.probationStartDate = convDate;
-            updateData.probationDurationMonths = probationDurationMonths;
-            
-            // Calculate probation end date (6 months from conversion, but actual probation uses joining date)
-            // This is for display purposes only - actual calculation is in /api/analytics/probation-tracker
-            const endDate = new Date(convDate);
-            endDate.setMonth(endDate.getMonth() + parseInt(probationDurationMonths));
-            updateData.probationEndDate = endDate;
-            
-            // Set probation status to 'On Probation' when converting
-            if (employeeType === 'On-Role' && !probationStatus) {
-                updateData.probationStatus = 'On Probation';
-            }
-        }
-
-        const updatedEmployee = await User.findByIdAndUpdate(
-            id,
-            updateData,
-            { new: true }
-        ).select('fullName employeeCode employeeType probationStatus probationStartDate probationEndDate probationDurationMonths conversionDate');
+        const updatedEmployee = await lifecycle.applyProbationSettings(id, {
+            employeeType,
+            probationStatus,
+            conversionDate,
+            probationDurationMonths,
+        });
 
         // Send notification email about probation settings update
         try {
@@ -713,13 +778,14 @@ router.post('/:id/probation-settings', [authenticateToken, isAdminOrHr], async (
             employee: updatedEmployee 
         });
     } catch (error) {
+        if (error.statusCode) return res.status(error.statusCode).json({ error: error.message });
         console.error('Error updating probation settings:', error);
         res.status(500).json({ error: 'Failed to update probation settings.' });
     }
 });
 
 // GET /api/admin/employees/:id/probation-status
-router.get('/:id/probation-status', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.get('/:id/probation-status', [authenticateToken, isAdminOrHr, requireFinePermission('probation.view')], async (req, res) => {
     const { id } = req.params;
     
     try {

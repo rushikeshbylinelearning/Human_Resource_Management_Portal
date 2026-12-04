@@ -599,8 +599,10 @@ const LogDetailModal = ({ open, onClose, log, date, isAdmin, onSave, onRefresh, 
         ) : null;
 
         const isAdminOverriddenNoSessions = !isLeaveDay && !holiday && hasNoSessions && hasValidOverrideNote;
+        // Holiday override creates a log with no punches. Show the holiday card, same as a company holiday.
+        const showHolidayCard = !!holiday && hasNoSessions;
 
-        if ((!log && (holiday || leave)) || (isLeaveDay && hasNoSessions && !holiday) || isAdminOverriddenNoSessions) {
+        if ((!log && (holiday || leave)) || (isLeaveDay && hasNoSessions && !holiday) || isAdminOverriddenNoSessions || showHolidayCard) {
             // For pure admin-override records with no sessions, show a dedicated override-only card
             if (isAdminOverriddenNoSessions) {
                 return (
@@ -630,6 +632,7 @@ const LogDetailModal = ({ open, onClose, log, date, isAdmin, onSave, onRefresh, 
                                             {holiday.description}
                                         </Typography>
                                     )}
+                                    {OverrideNoteBlock}
                                 </Box>
                             ) : (leave || log?.leaveInfo) ? (
                                 <Box>

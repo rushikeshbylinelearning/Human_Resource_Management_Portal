@@ -8,6 +8,15 @@ const mongoose = require('mongoose');
 
 const authenticateToken = require('../../middleware/authenticateToken');
 const isAdminOrHr = require('../../middleware/requireAdminOrHr');
+const { requireFinePermission } = require('../../middleware/requireFinePermission');
+const {
+    buildLeaveContentEditBody,
+    validateLeaveStatusPatchBody,
+    assertNotSelfLeaveDecision,
+} = require('../../rbac/leaveWorkflowGuard');
+const AuthorizationService = require('../../services/AuthorizationService');
+const { recordAuthorizationAudit } = require('../../services/AuthorizationAuditService');
+const Setting = require('../../models/Setting');
 
 const User = require('../../models/User');
 const LeaveRequest = require('../../models/LeaveRequest');
@@ -53,7 +62,7 @@ function buildLeaveListSearchMatch(search) {
 }
 
 // GET /api/admin/leaves/all
-router.get('/leaves/all', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.get('/leaves/all', [authenticateToken, isAdminOrHr, requireFinePermission('leave.org.view')], async (req, res) => {
     try {
         const page = parseInt(req.query.page) || 1;
         const limit = parseInt(req.query.limit) || 10;
@@ -65,9 +74,14 @@ router.get('/leaves/all', [authenticateToken, isAdminOrHr], async (req, res) => 
         const baseQuery = { requestType: { $ne: 'YEAR_END' } };
 
         // If role filter is provided, use aggregation to filter by employee role
-        if (role && (role === 'Employee' || role === 'Intern')) {
+        if (role && (role === 'Employee' || role === 'Intern'
+            || role === 'Operations Intern' || role === 'Management Intern' || role === 'HR Intern')) {
             // Use aggregation to filter by employee role at database level
             const matchStage = { ...baseQuery };
+            const internRoles = ['Intern', 'Operations Intern', 'Management Intern', 'HR Intern'];
+            const roleMatch = role === 'Intern'
+                ? { 'employeeData.role': { $in: internRoles }, 'employeeData.isActive': true }
+                : { 'employeeData.role': role, 'employeeData.isActive': true };
 
             const pipeline = [
                 { $match: matchStage },
@@ -81,7 +95,7 @@ router.get('/leaves/all', [authenticateToken, isAdminOrHr], async (req, res) => 
                 },
                 { $unwind: '$employeeData' },
                 // Filter: Exclude Admin role and inactive users (business rule: only active employees/interns should appear in lists)
-                { $match: { 'employeeData.role': role, 'employeeData.isActive': true } },
+                { $match: roleMatch },
                 ...(searchMatch ? [{ $match: searchMatch }] : []),
                 {
                     $project: {
@@ -196,7 +210,7 @@ router.get('/leaves/all', [authenticateToken, isAdminOrHr], async (req, res) => 
 // GET /api/admin/leaves/analytics/counts
 // Performance: single aggregation returns leave counts per employee; no pagination loop.
 // Query: month (1-12), year, role (Employee|Intern|All), leaveType (optional requestType), startDate, endDate (optional; overrides month/year)
-router.get('/leaves/analytics/counts', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.get('/leaves/analytics/counts', [authenticateToken, isAdminOrHr, requireFinePermission('leave.org.view')], async (req, res) => {
     const cacheService = require('../../services/cacheService');
     try {
         const month = parseInt(req.query.month, 10);
@@ -349,7 +363,7 @@ router.get('/leaves/analytics/counts', [authenticateToken, isAdminOrHr], async (
 });
 
 // POST /api/admin/leaves
-router.post('/leaves', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.post('/leaves', [authenticateToken, isAdminOrHr, requireFinePermission('leave.create.on_behalf')], async (req, res) => {
     const session = await mongoose.startSession();
     session.startTransaction();
     
@@ -580,8 +594,8 @@ router.post('/leaves', [authenticateToken, isAdminOrHr], async (req, res) => {
     }
 });
 
-// PUT /leaves/:id
-router.put('/leaves/:id', [authenticateToken, isAdminOrHr], async (req, res) => {
+// PUT /leaves/:id — content edit only (Phase 2: no status via PUT)
+router.put('/leaves/:id', [authenticateToken, isAdminOrHr, requireFinePermission('leave.application.edit')], async (req, res) => {
     const session = await mongoose.startSession();
     session.startTransaction();
 
@@ -593,6 +607,12 @@ router.put('/leaves/:id', [authenticateToken, isAdminOrHr], async (req, res) => 
             return res.status(404).json({ error: 'Request not found.' });
         }
 
+        const contentEdit = buildLeaveContentEditBody(req.body || {});
+        if (!contentEdit.ok) {
+            await session.abortTransaction();
+            return res.status(contentEdit.status).json({ error: contentEdit.error, code: contentEdit.code });
+        }
+
         // Helper: normalize dates to YYYY-MM-DD in IST (single source of truth for date comparison)
         const normalizeDate = (date) => {
             const dateObj = date instanceof Date ? date : (typeof date === 'string' ? parseISTDate(date) : new Date(date));
@@ -600,16 +620,16 @@ router.put('/leaves/:id', [authenticateToken, isAdminOrHr], async (req, res) => 
         };
 
         // Check if leave dates or status changed
-        const datesChanged = req.body.leaveDates &&
-            JSON.stringify((req.body.leaveDates || []).map(normalizeDate).sort()) !==
+        const datesChanged = contentEdit.body.leaveDates &&
+            JSON.stringify((contentEdit.body.leaveDates || []).map(normalizeDate).sort()) !==
             JSON.stringify((originalRequest.leaveDates || []).map(normalizeDate).sort());
 
-        const statusChanged = req.body.status && req.body.status !== originalRequest.status;
-        const requestTypeChanged = req.body.requestType && req.body.requestType !== originalRequest.requestType;
-        const leaveTypeChanged = req.body.leaveType && req.body.leaveType !== originalRequest.leaveType;
+        const statusChanged = false; // Phase 2: status cannot change via PUT
+        const requestTypeChanged = contentEdit.body.requestType && contentEdit.body.requestType !== originalRequest.requestType;
+        const leaveTypeChanged = contentEdit.body.leaveType && contentEdit.body.leaveType !== originalRequest.leaveType;
         const wasApproved = originalRequest.status === 'Approved';
-        const willBeApproved = req.body.status === 'Approved' || (!req.body.status && wasApproved);
-        const allocationsInBody = req.body.dayTypeAllocations !== undefined;
+        const willBeApproved = wasApproved;
+        const allocationsInBody = contentEdit.body.dayTypeAllocations !== undefined;
 
         const employee = await User.findById(originalRequest.employee).session(session);
         if (!employee) {
@@ -617,17 +637,9 @@ router.put('/leaves/:id', [authenticateToken, isAdminOrHr], async (req, res) => 
             return res.status(404).json({ error: 'Employee not found.' });
         }
 
-        // Normalize leaveDates at API boundary (YYYY-MM-DD only)
-        // Only allow specific fields to be updated
-        const allowedUpdateFields = ['employee', 'requestType', 'leaveType', 'leaveDates', 'alternateDate', 'reason', 'status', 'createdAt', 'dayTypeAllocations'];
-        let bodyToApply = {};
-        
-        // Copy only allowed fields from req.body
-        allowedUpdateFields.forEach(field => {
-            if (req.body[field] !== undefined) {
-                bodyToApply[field] = req.body[field];
-            }
-        });
+        // Phase 2 content-edit allowlist (status stripped)
+        let bodyToApply = { ...contentEdit.body };
+
         
         // Normalize leaveDates
         if (bodyToApply.leaveDates && Array.isArray(bodyToApply.leaveDates)) {
@@ -1000,7 +1012,7 @@ router.put('/leaves/:id', [authenticateToken, isAdminOrHr], async (req, res) => 
 });
 
 // DELETE /leaves/:id
-router.delete('/leaves/:id', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.delete('/leaves/:id', [authenticateToken, isAdminOrHr, requireFinePermission('leave.delete')], async (req, res) => {
     const session = await mongoose.startSession();
     session.startTransaction();
     
@@ -1087,7 +1099,7 @@ router.delete('/leaves/:id', [authenticateToken, isAdminOrHr], async (req, res) 
 });
 
 // GET /leaves/pending
-router.get('/leaves/pending', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.get('/leaves/pending', [authenticateToken, isAdminOrHr, requireFinePermission('leave.org.view')], async (req, res) => {
     try {
         // Exclude YEAR_END requests from normal pending requests
         const pendingRequests = await LeaveRequest.find({
@@ -1105,7 +1117,7 @@ router.get('/leaves/pending', [authenticateToken, isAdminOrHr], async (req, res)
 });
 
 // GET /leaves/employee/:id - Get leave requests for specific employee
-router.get('/leaves/employee/:id', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.get('/leaves/employee/:id', [authenticateToken, isAdminOrHr, requireFinePermission('leave.org.view')], async (req, res) => {
     try {
         const { id } = req.params;
         const { year } = req.query;
@@ -1139,10 +1151,28 @@ router.get('/leaves/employee/:id', [authenticateToken, isAdminOrHr], async (req,
 // PATCH /leaves/:id/status
 router.patch('/leaves/:id/status', [authenticateToken, isAdminOrHr], async (req, res) => {
     const { id } = req.params;
-    const { status: newStatus, rejectionNotes, overrideReason } = req.body;
 
-    if (!['Approved', 'Rejected'].includes(newStatus)) {
-        return res.status(400).json({ error: 'Invalid status provided.' });
+    const statusValidation = validateLeaveStatusPatchBody(req.body || {});
+    if (!statusValidation.ok) {
+        return res.status(statusValidation.status).json({
+            error: statusValidation.error,
+            code: statusValidation.code,
+        });
+    }
+
+    const { status: newStatus, rejectionNotes, overrideReason } = statusValidation.body;
+
+    try {
+        await AuthorizationService.assert(req.user.userId, statusValidation.decisionPermission, {
+            auditDeny: true,
+            message: `Missing permission to ${newStatus === 'Approved' ? 'approve' : 'reject'} leave.`,
+        });
+    } catch (error) {
+        return res.status(error.status || 403).json({
+            error: error.message,
+            code: error.code || 'FORBIDDEN_PERMISSION',
+            required: error.required,
+        });
     }
 
     const session = await mongoose.startSession();
@@ -1161,14 +1191,24 @@ router.patch('/leaves/:id/status', [authenticateToken, isAdminOrHr], async (req,
             return res.status(400).json({ error: 'Year-End requests must be processed through the Year-End specific endpoint.' });
         }
 
+        const allowSelfSetting = await Setting.findOne({ key: 'leave.allowSelfApproval' }).lean();
+        const allowSelfApproval = allowSelfSetting?.value === true;
+        const selfCheck = assertNotSelfLeaveDecision({
+            actorId: req.user.userId,
+            leaveEmployeeId: request.employee,
+            allowSelfApproval,
+        });
+        if (!selfCheck.ok) {
+            await session.abortTransaction();
+            return res.status(selfCheck.status).json({ error: selfCheck.error, code: selfCheck.code });
+        }
+
         const oldStatus = request.status;
         const employee = await User.findById(request.employee).session(session);
         if (!employee) {
             await session.abortTransaction();
             return res.status(404).json({ error: 'Employee not found.' });
         }
-
-        const newStatus = req.body.status;
 
         // CRITICAL: Validate Comp-Off attendance for past worked dates during approval
         if (newStatus === 'Approved' && request.requestType === 'Compensatory' && request.alternateDate) {
@@ -1315,6 +1355,16 @@ router.patch('/leaves/:id/status', [authenticateToken, isAdminOrHr], async (req,
 
         await request.save({ session });
 
+        recordAuthorizationAudit({
+            actorId: req.user.userId,
+            action: newStatus === 'Approved' ? 'LEAVE_APPROVED' : 'LEAVE_REJECTED',
+            targetType: 'LeaveRequest',
+            targetId: request._id,
+            before: { status: oldStatus },
+            after: { status: newStatus },
+            permissionKeys: [statusValidation.decisionPermission],
+        }).catch(() => {});
+
         // PHASE 2: Sync attendance records with leave status change
         // This ensures Attendance is the single source of truth
         try {
@@ -1400,7 +1450,7 @@ router.patch('/leaves/:id/status', [authenticateToken, isAdminOrHr], async (req,
 });
 
 // PATCH /leaves/:id/return-for-correction — send back to employee with HR note (editable resubmit)
-router.patch('/leaves/:id/return-for-correction', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.patch('/leaves/:id/return-for-correction', [authenticateToken, isAdminOrHr, requireFinePermission('leave.return')], async (req, res) => {
     const { id } = req.params;
     const { notes } = req.body;
     const trimmedNotes = typeof notes === 'string' ? notes.trim() : '';
@@ -1419,15 +1469,36 @@ router.patch('/leaves/:id/return-for-correction', [authenticateToken, isAdminOrH
             return res.status(400).json({ error: 'Only pending requests can be returned for correction.' });
         }
 
+        const allowSelfSetting = await Setting.findOne({ key: 'leave.allowSelfApproval' }).lean();
+        const selfCheck = assertNotSelfLeaveDecision({
+            actorId: req.user.userId,
+            leaveEmployeeId: request.employee,
+            allowSelfApproval: allowSelfSetting?.value === true,
+        });
+        if (!selfCheck.ok) {
+            return res.status(selfCheck.status).json({ error: selfCheck.error, code: selfCheck.code });
+        }
+
         const employee = await User.findById(request.employee);
         if (!employee) return res.status(404).json({ error: 'Employee not found.' });
 
+        const previousStatus = request.status;
         request.status = 'Returned';
         request.hrCorrectionNotes = trimmedNotes;
         request.returnedBy = req.user.userId;
         request.returnedAt = new Date();
         request.rejectionNotes = undefined;
         await request.save();
+
+        recordAuthorizationAudit({
+            actorId: req.user.userId,
+            action: 'LEAVE_RETURNED',
+            targetType: 'LeaveRequest',
+            targetId: request._id,
+            before: { status: previousStatus },
+            after: { status: 'Returned' },
+            permissionKeys: ['leave.return'],
+        }).catch(() => {});
 
         NewNotificationService.notifyLeaveReturnedForCorrection(
             request.employee,
@@ -1469,7 +1540,7 @@ router.patch('/leaves/:id/return-for-correction', [authenticateToken, isAdminOrH
 });
 
 // PATCH /leaves/:id/day-allocations — split LOP days into Planned / Casual / LOP
-router.patch('/leaves/:id/day-allocations', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.patch('/leaves/:id/day-allocations', [authenticateToken, isAdminOrHr, requireFinePermission('leave.allocate')], async (req, res) => {
     const { id } = req.params;
     const { allocations } = req.body;
 
@@ -1553,7 +1624,7 @@ router.patch('/leaves/:id/day-allocations', [authenticateToken, isAdminOrHr], as
 // @route   POST /api/admin/leaves/allocate
 // @desc    Allocate leave balances to an employee for a year
 // @access  Private (Admin/HR)
-router.post('/leaves/allocate', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.post('/leaves/allocate', [authenticateToken, isAdminOrHr, requireFinePermission('leave.allocate')], async (req, res) => {
     const {
         employeeId,
         year,
@@ -1612,7 +1683,7 @@ router.post('/leaves/allocate', [authenticateToken, isAdminOrHr], async (req, re
 // @route   POST /api/admin/leaves/bulk-allocate
 // @desc    Bulk allocate leave balances to multiple employees for a year
 // @access  Private (Admin/HR)
-router.post('/leaves/bulk-allocate', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.post('/leaves/bulk-allocate', [authenticateToken, isAdminOrHr, requireFinePermission('leave.allocate')], async (req, res) => {
     const {
         employeeIds,
         year,
@@ -1697,7 +1768,7 @@ router.post('/leaves/bulk-allocate', [authenticateToken, isAdminOrHr], async (re
 
 // GET /api/admin/leaves/year-end-requests
 // Get all Year-End leave requests
-router.get('/leaves/year-end-requests', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.get('/leaves/year-end-requests', [authenticateToken, isAdminOrHr, requireFinePermission('leave.year_end.manage')], async (req, res) => {
     try {
         const page = parseInt(req.query.page) || 1;
         const limit = parseInt(req.query.limit) || 10;
@@ -1737,7 +1808,7 @@ router.get('/leaves/year-end-requests', [authenticateToken, isAdminOrHr], async 
 
 // PATCH /api/admin/leaves/year-end/:id/status
 // Approve or reject Year-End leave request
-router.patch('/leaves/year-end/:id/status', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.patch('/leaves/year-end/:id/status', [authenticateToken, isAdminOrHr, requireFinePermission('leave.year_end.manage')], async (req, res) => {
     const { id } = req.params;
     const { status: newStatus, rejectionNotes } = req.body;
 
@@ -1901,7 +1972,7 @@ router.patch('/leaves/year-end/:id/status', [authenticateToken, isAdminOrHr], as
 
 // DELETE /api/admin/leaves/year-end/:id
 // Delete Year-End request (Pending or Approved with rollback)
-router.delete('/leaves/year-end/:id', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.delete('/leaves/year-end/:id', [authenticateToken, isAdminOrHr, requireFinePermission('leave.year_end.manage')], async (req, res) => {
     const { id } = req.params;
 
     const session = await mongoose.startSession();
@@ -2047,7 +2118,7 @@ router.delete('/leaves/year-end/:id', [authenticateToken, isAdminOrHr], async (r
  * 
  * SAFETY: Requires Admin role and explicit date parameter
  */
-router.post('/leaves/run-halfday-validation', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.post('/leaves/run-halfday-validation', [authenticateToken, isAdminOrHr, requireFinePermission('leave.autoconvert.manage')], async (req, res) => {
     try {
         const { date } = req.body;
         
@@ -2117,7 +2188,7 @@ router.post('/leaves/run-halfday-validation', [authenticateToken, isAdminOrHr], 
  * 
  * SAFETY: Requires Admin/HR role and explicit date parameter
  */
-router.post('/leaves/run-auto-revert-check', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.post('/leaves/run-auto-revert-check', [authenticateToken, isAdminOrHr, requireFinePermission('leave.autoconvert.manage')], async (req, res) => {
     try {
         const { date } = req.body;
         
@@ -2174,7 +2245,7 @@ router.post('/leaves/run-auto-revert-check', [authenticateToken, isAdminOrHr], a
  * Restores original leaveType/requestType, removes auto flags, resyncs attendance, logs revert event.
  * SAFETY: Requires Admin role, validates leave was auto-converted
  */
-router.post('/leaves/revert-auto-conversion/:leaveId', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.post('/leaves/revert-auto-conversion/:leaveId', [authenticateToken, isAdminOrHr, requireFinePermission('leave.autoconvert.manage')], async (req, res) => {
     try {
         const { leaveId } = req.params;
 
@@ -2225,7 +2296,7 @@ router.post('/leaves/revert-auto-conversion/:leaveId', [authenticateToken, isAdm
  * - page: number (default: 1)
  * - limit: number (default: 50)
  */
-router.get('/leaves/auto-conversion-log', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.get('/leaves/auto-conversion-log', [authenticateToken, isAdminOrHr, requireFinePermission('leave.autoconvert.manage')], async (req, res) => {
     try {
         const page = parseInt(req.query.page) || 1;
         const limit = parseInt(req.query.limit) || 50;

@@ -5,6 +5,7 @@ const AnnouncementRead = require("../models/AnnouncementRead");
 const PollVote = require("../models/PollVote");
 const AnnouncementView = require("../models/AnnouncementView");
 const authenticateToken = require("../middleware/authenticateToken");
+const AuthorizationService = require('../services/AuthorizationService');
 const {
   isAdminOrHr,
   transformSender,
@@ -23,6 +24,18 @@ const {
   emitAnnouncementEvent,
   emitTeaBreakStarted,
 } = require("../utils/announcementHelpers");
+
+// Phase 3 RBAC: fine-grained permission check (supplements coarse isAdminOrHr gates)
+async function userHasPermission(req, key) {
+  const userId = req.user?.userId || req.user?._id;
+  if (!userId) return false;
+  try {
+    const { permissions } = await AuthorizationService.getEffectivePermissions(userId);
+    return AuthorizationService.can(permissions, key);
+  } catch {
+    return false;
+  }
+}
 
 async function populateAndTransform(doc) {
   const populated = await doc.populate("sender", "fullName role profileImageUrl");
@@ -81,7 +94,7 @@ router.post("/", authenticateToken, async (req, res) => {
     const { message, type, isTEABreak, teaBreakType, contentType, poll } = req.body;
     const isPoll = contentType === "poll";
 
-    if (isPoll && !isAdminOrHr(req.user.role)) {
+    if (isPoll && (!isAdminOrHr(req.user.role) || !(await userHasPermission(req, 'announcements.manage')))) {
       return res.status(403).json({ message: "Only Admin/HR can create polls" });
     }
 
@@ -121,7 +134,7 @@ router.post("/", authenticateToken, async (req, res) => {
     }
 
     if (isTEABreak === true) {
-      if (!isAdminOrHr(req.user.role)) {
+      if (!isAdminOrHr(req.user.role) || !(await userHasPermission(req, 'announcements.manage'))) {
         return res.status(403).json({ message: "Only Admin/HR can post tea break announcements" });
       }
       if (!teaBreakType || !["morning", "evening", "lunch"].includes(teaBreakType)) {
@@ -204,7 +217,7 @@ router.get("/last-read", authenticateToken, async (req, res) => {
 // Admin: batch insight summaries (counts only — must be before /:id/read-receipts)
 router.get("/insights/summaries", authenticateToken, async (req, res) => {
   try {
-    if (!isAdminOrHr(req.user.role)) {
+    if (!isAdminOrHr(req.user.role) || !(await userHasPermission(req, 'announcements.manage'))) {
       return res.status(403).json({ message: "Only Admin/HR can view insights" });
     }
 
@@ -226,7 +239,7 @@ router.get("/insights/summaries", authenticateToken, async (req, res) => {
 // Admin: read receipts for a single announcement
 router.get("/:id/read-receipts", authenticateToken, async (req, res) => {
   try {
-    if (!isAdminOrHr(req.user.role)) {
+    if (!isAdminOrHr(req.user.role) || !(await userHasPermission(req, 'announcements.manage'))) {
       return res.status(403).json({ message: "Only Admin/HR can view read receipts" });
     }
 
@@ -373,7 +386,7 @@ router.post("/:id/vote", authenticateToken, async (req, res) => {
 // Close a poll (Admin/HR)
 router.patch("/:id/poll/close", authenticateToken, async (req, res) => {
   try {
-    if (!isAdminOrHr(req.user.role)) {
+    if (!isAdminOrHr(req.user.role) || !(await userHasPermission(req, 'announcements.manage'))) {
       return res.status(403).json({ message: "Only Admin/HR can close polls" });
     }
 
@@ -420,7 +433,7 @@ router.put("/:id", authenticateToken, async (req, res) => {
     }
 
     const isOwner = announcement.sender.toString() === req.user.userId;
-    if (!isOwner && !isAdminOrHr(req.user.role)) {
+    if (!isOwner && !(isAdminOrHr(req.user.role) && (await userHasPermission(req, 'announcements.manage')))) {
       return res.status(403).json({ message: "Not authorized to update this announcement" });
     }
 
@@ -444,7 +457,7 @@ router.delete("/:id", authenticateToken, async (req, res) => {
     }
 
     const isOwner = announcement.sender.toString() === req.user.userId;
-    if (!isOwner && !isAdminOrHr(req.user.role)) {
+    if (!isOwner && !(isAdminOrHr(req.user.role) && (await userHasPermission(req, 'announcements.manage')))) {
       return res.status(403).json({ message: "Not authorized to delete this announcement" });
     }
 
@@ -466,7 +479,7 @@ router.patch("/:id/pin", authenticateToken, async (req, res) => {
   try {
     const { pinned } = req.body;
 
-    if (!isAdminOrHr(req.user.role)) {
+    if (!isAdminOrHr(req.user.role) || !(await userHasPermission(req, 'announcements.manage'))) {
       return res.status(403).json({ message: "Only Admin/HR can pin announcements" });
     }
 

@@ -17,10 +17,15 @@ const mongoose = require('mongoose');
 const { GridFSBucket } = require('mongodb');
 const { parseISTDate, formatISTDate, getTodayISTKey, normalizeLeaveDatesForApi } = require('../utils/istTime');
 const requireLeavesAccess = require('../middleware/requireLeavesAccess');
+const {
+    OBJECT_ID_RE,
+    assertCanViewMedicalCertificate,
+} = require('../utils/medicalCertificateAccess');
 
 router.use(authenticateToken);
 router.use((req, res, next) => {
-    if (req.path === '/holidays') {
+    // Medical certificate download has its own ownership checks (own vs Admin|HR).
+    if (req.path === '/holidays' || req.path.startsWith('/medical-certificates/')) {
         return next();
     }
     return requireLeavesAccess(req, res, next);
@@ -334,8 +339,27 @@ router.post('/request', authenticateToken, async (req, res) => {
             const cacheService = require('../services/cacheService');
             cacheService.invalidatePendingLeaves(getTodayISTKey());
             cacheService.invalidateLeaveAnalytics();
+            cacheService.invalidateDashboard(getTodayISTKey());
         } catch (e) {
             // Cache invalidation must not break leave creation
+        }
+
+        try {
+            const { getIO } = require('../socketManager');
+            const io = getIO();
+            if (io) {
+                io.emit('leave_request_updated', {
+                    leaveId: newRequest._id,
+                    employeeId: userId,
+                    status: 'Pending',
+                    requestType: newRequest.requestType,
+                    isBackdated: !!newRequest.isBackdated,
+                    timestamp: new Date().toISOString(),
+                    message: 'New leave request submitted',
+                });
+            }
+        } catch (socketError) {
+            console.error('Failed to emit Socket.IO event:', socketError);
         }
         
         // --- NOTIFICATIONS ---
@@ -421,8 +445,8 @@ router.post('/upload-medical-certificate', authenticateToken, uploadMedicalCerti
         });
 
         const fileId = uploadStream.id.toString();
-        const baseUrl = process.env.BACKEND_PUBLIC_URL || `${req.protocol}://${req.get('host')}`;
-        const fileUrl = `${baseUrl}/medical-certificates/${fileId}`;
+        // Phase 0: authenticated API path only (no public /medical-certificates URL)
+        const fileUrl = `/api/leaves/medical-certificates/${fileId}`;
 
         res.json({
             message: 'Medical certificate uploaded successfully.',
@@ -431,6 +455,69 @@ router.post('/upload-medical-certificate', authenticateToken, uploadMedicalCerti
     } catch (error) {
         console.error('Medical certificate upload error:', error);
         res.status(500).json({ error: 'Failed to upload medical certificate.' });
+    }
+});
+
+/**
+ * GET /api/leaves/medical-certificates/:fileId
+ * Phase 0: authenticated download with ownership / Admin|HR check.
+ */
+router.get('/medical-certificates/:fileId', authenticateToken, async (req, res) => {
+    try {
+        const fileId = req.params.fileId;
+        if (!OBJECT_ID_RE.test(fileId)) {
+            return res.status(400).json({ error: 'Invalid file id.' });
+        }
+
+        const db = mongoose.connection.db;
+        if (!db) {
+            return res.status(503).json({ error: 'Database not available.' });
+        }
+
+        const { ObjectId } = require('mongodb');
+        const objectId = new ObjectId(fileId);
+        const files = db.collection('medicalCertificates.files');
+        const fileDoc = await files.findOne({ _id: objectId });
+
+        const leaveOwnedByRequester = await LeaveRequest.findOne({
+            employee: req.user.userId,
+            medicalCertificate: { $regex: fileId },
+        }).select('_id').lean();
+
+        const access = assertCanViewMedicalCertificate({
+            requesterId: req.user.userId,
+            requesterRole: req.user.role,
+            fileDoc,
+            leaveOwnedByRequester,
+        });
+        if (!access.ok) {
+            return res.status(access.status).json({ error: access.error });
+        }
+
+        const bucket = new GridFSBucket(db, { bucketName: 'medicalCertificates' });
+        res.setHeader(
+            'Content-Type',
+            fileDoc.contentType || fileDoc.metadata?.mimetype || 'application/octet-stream'
+        );
+        if (fileDoc.filename) {
+            res.setHeader(
+                'Content-Disposition',
+                `inline; filename="${String(fileDoc.filename).replace(/"/g, '')}"`
+            );
+        }
+
+        const downloadStream = bucket.openDownloadStream(objectId);
+        downloadStream.on('error', () => {
+            if (!res.headersSent) {
+                res.status(404).json({ error: 'File not found' });
+            }
+        });
+        downloadStream.pipe(res);
+    } catch (error) {
+        console.error('Medical certificate download error:', error);
+        if (!res.headersSent) {
+            res.status(500).json({ error: 'Failed to download medical certificate.' });
+        }
     }
 });
 
@@ -558,6 +645,7 @@ router.put('/request/:id/correct', authenticateToken, async (req, res) => {
             const cacheService = require('../services/cacheService');
             cacheService.invalidatePendingLeaves(getTodayISTKey());
             cacheService.invalidateLeaveAnalytics();
+            cacheService.invalidateDashboard(getTodayISTKey());
         } catch (e) { /* non-fatal */ }
 
         const savedLeaveDates = existing.leaveDates;

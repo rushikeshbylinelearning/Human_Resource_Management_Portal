@@ -1,9 +1,14 @@
 const express = require('express');
 const router = express.Router();
 const Shift = require('../models/Shift');
+const { requireFinePermission } = require('../middleware/requireFinePermission');
+
+// Coarse gate (authenticateToken + isAdminOrHr) is applied at mount in server.js
+const requireShiftsView = requireFinePermission('shifts.view');
+const requireShiftsManage = requireFinePermission('shifts.manage');
 
 // GET /api/admin/shifts - Get all shifts with pagination
-router.get('/', async (req, res) => {
+router.get('/', requireShiftsView, async (req, res) => {
     try {
         const page = parseInt(req.query.page) || 1;
         const limit = parseInt(req.query.limit) || 10;
@@ -29,7 +34,7 @@ router.get('/', async (req, res) => {
 });
 
 // GET /api/admin/shifts/:id - Get a specific shift
-router.get('/:id', async (req, res) => {
+router.get('/:id', requireShiftsView, async (req, res) => {
     try {
         const shift = await Shift.findById(req.params.id);
         if (!shift) {
@@ -43,7 +48,7 @@ router.get('/:id', async (req, res) => {
 });
 
 // POST /api/admin/shifts - Create a new shift
-router.post('/', async (req, res) => {
+router.post('/', requireShiftsManage, async (req, res) => {
     try {
         const { shiftName, shiftType, startTime, endTime, durationHours, paidBreakMinutes } = req.body;
 
@@ -80,7 +85,7 @@ router.post('/', async (req, res) => {
 });
 
 // PUT /api/admin/shifts/:id - Update a shift
-router.put('/:id', async (req, res) => {
+router.put('/:id', requireShiftsManage, async (req, res) => {
     try {
         const { shiftName, shiftType, startTime, endTime, durationHours, paidBreakMinutes } = req.body;
 
@@ -129,7 +134,7 @@ router.put('/:id', async (req, res) => {
 });
 
 // DELETE /api/admin/shifts/:id - Delete a shift
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', requireShiftsManage, async (req, res) => {
     try {
         const shift = await Shift.findByIdAndDelete(req.params.id);
         if (!shift) {

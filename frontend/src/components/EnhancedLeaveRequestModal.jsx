@@ -217,38 +217,21 @@ const EnhancedLeaveRequestModal = ({
     };
 
     // Handle medical certificate viewing
-    // Fetch the file using fetch API to avoid SSO redirects
+    // Fetch via authenticated API (Phase 0 — public /medical-certificates removed)
     const handleViewCertificate = async (certificateUrl) => {
         if (!certificateUrl) return;
         
         setLoadingCertificate(true);
         
         try {
-            // Extract filename from URL
             const urlParts = certificateUrl.split('/');
-            const filename = urlParts[urlParts.length - 1];
+            const filename = (urlParts[urlParts.length - 1] || '').split('?')[0].split('#')[0];
+            const apiBase = api.defaults.baseURL || '/api';
+            const fileUrl = `${apiBase}/leaves/medical-certificates/${filename}`;
             
-            // Construct the correct URL based on environment
-            let fileUrl = certificateUrl;
-            
-            if (import.meta.env.DEV) {
-                // In development, if URL has production domain, replace with local backend
-                if (certificateUrl.includes('https://') || certificateUrl.includes('http://localhost:') === false) {
-                    // Extract filename and construct local backend URL
-                    const backendUrl = api.defaults.baseURL?.replace('/api', '') || 'http://localhost:5000';
-                    fileUrl = `${backendUrl}/medical-certificates/${filename}`;
-                } else if (!certificateUrl.startsWith('http')) {
-                    // Relative path - construct full local URL
-                    const backendUrl = api.defaults.baseURL?.replace('/api', '') || 'http://localhost:5000';
-                    fileUrl = `${backendUrl}/medical-certificates/${filename}`;
-                }
-            }
-            
-            // Get auth token (check sessionStorage first, then localStorage)
             const token = sessionStorage.getItem('ams_token') || sessionStorage.getItem('token') ||
                           localStorage.getItem('ams_token') || localStorage.getItem('token');
             
-            // Fetch the file as a blob
             const response = await fetch(fileUrl, {
                 method: 'GET',
                 headers: token ? {
@@ -261,15 +244,12 @@ const EnhancedLeaveRequestModal = ({
                 throw new Error(`HTTP error! status: ${response.status}`);
             }
             
-            // Create a blob from the response
             const blob = await response.blob();
             const blobUrl = URL.createObjectURL(blob);
             
-            // Open in new tab
             const newWindow = window.open(blobUrl, '_blank', 'noopener,noreferrer');
             
             if (!newWindow) {
-                // Popup blocked, create a download link instead
                 const link = document.createElement('a');
                 link.href = blobUrl;
                 link.download = filename;
@@ -279,7 +259,6 @@ const EnhancedLeaveRequestModal = ({
                 document.body.removeChild(link);
             }
             
-            // Clean up blob URL after a delay
             setTimeout(() => {
                 URL.revokeObjectURL(blobUrl);
             }, 1000);
@@ -287,18 +266,7 @@ const EnhancedLeaveRequestModal = ({
         } catch (error) {
             console.error('Error viewing medical certificate:', error);
             console.error('Original URL:', certificateUrl);
-            
-            // Fallback: try opening directly with relative path
-            try {
-                const urlParts = certificateUrl.split('/');
-                const filename = urlParts[urlParts.length - 1];
-                const relativeUrl = `/medical-certificates/${filename}`;
-                console.log('Trying fallback URL:', relativeUrl);
-                window.open(relativeUrl, '_blank', 'noopener,noreferrer');
-            } catch (fallbackError) {
-                console.error('Fallback also failed:', fallbackError);
-                alert('Failed to open medical certificate. The file may not be accessible. Please contact support.');
-            }
+            alert('Failed to open medical certificate. You may not have permission, or the file is unavailable.');
         } finally {
             setLoadingCertificate(false);
         }

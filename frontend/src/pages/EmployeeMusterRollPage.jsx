@@ -20,16 +20,39 @@ import { filterActiveEmployees } from '../utils/employeeFilterUtils';
 import '../styles/EmployeeMusterRollPage.css';
 
 const STATUS = {
-  P: { code: 'P', label: 'Present', color: '#1e8e4e', bgColor: '#eafaf1' },
-  A: { code: 'A', label: 'Absent', color: '#d32f2f', bgColor: '#ffeaea' },
-  HD: { code: 'HD', label: 'Half Day', color: '#c62828', bgColor: '#ffebee' },
-  HF: { code: 'HF', label: 'Half Day Leave', color: '#1e88e5', bgColor: '#e3f2fd' },
-  FF: { code: 'FF', label: 'Full Day Leave', color: '#1e88e5', bgColor: '#e3f2fd' },
-  L: { code: 'L', label: 'Leave', color: '#d32f2f', bgColor: '#ffeaea' },
-  LOP: { code: 'LOP', label: 'Loss of Pay', color: '#721c24', bgColor: '#f8d7da' },
-  HL: { code: 'HL', label: 'Holiday', color: '#6c5ce7', bgColor: '#f0f0ff' },
-  W: { code: 'W', label: 'Weekend', color: '#b8860b', bgColor: '#fff8e1' },
-  NA: { code: 'N/A', label: 'N/A', color: '#6c757d', bgColor: '#f4f6f8' },
+  P: { code: 'P', label: 'Present', color: '#157a42', bgColor: '#e7f6ec' },
+  A: { code: 'A', label: 'Absent', color: '#c62828', bgColor: '#fdecec' },
+  HD: { code: 'HD', label: 'Half Day', color: '#b45309', bgColor: '#fff4e5' },
+  HF: { code: 'HF', label: 'Half Day Leave', color: '#1d4f91', bgColor: '#eaf1fb' },
+  FF: { code: 'FF', label: 'Full Day Leave', color: '#1d4f91', bgColor: '#eaf1fb' },
+  L: { code: 'L', label: 'Leave', color: '#9f1239', bgColor: '#fdecef' },
+  LOP: { code: 'LOP', label: 'Loss of Pay', color: '#7f1d1d', bgColor: '#f8e8ea' },
+  HL: { code: 'HL', label: 'Holiday', color: '#6d28d9', bgColor: '#f3e8ff' },
+  W: { code: 'W', label: 'Weekend', color: '#92610a', bgColor: '#fbf6e9' },
+  NA: { code: 'N/A', label: 'N/A', color: '#8b919a', bgColor: '#f3f4f6' },
+};
+
+const AVATAR_TONES = [
+  { bg: '#F3E8E8', fg: '#8E3B3B' },
+  { bg: '#E7F0FB', fg: '#1E4E8C' },
+  { bg: '#E6F5EC', fg: '#1B6B3A' },
+  { bg: '#F6F0E4', fg: '#8A6416' },
+  { bg: '#F3EAF8', fg: '#6A3488' },
+  { bg: '#E7F4F4', fg: '#1C686B' },
+];
+
+const toneForName = (name) => AVATAR_TONES[(name?.charCodeAt(0) || 0) % AVATAR_TONES.length];
+
+/** Full present is 1. Half day and half-day leave count as half a present day. */
+const presentCredit = (code) => {
+  if (code === 'P') return 1;
+  if (code === 'HD' || code === 'HF') return 0.5;
+  return 0;
+};
+
+const formatCount = (value) => {
+  const rounded = Math.round(Number(value) * 2) / 2;
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
 };
 
 const joiningDateKey = (employee) => {
@@ -85,6 +108,7 @@ const EmployeeMusterRollPage = () => {
   const [error, setError] = useState(null);
   const [employees, setEmployees] = useState([]);
   const [musterCodes, setMusterCodes] = useState({});
+  const [musterLabels, setMusterLabels] = useState({});
   const [departments, setDepartments] = useState([]);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState('');
@@ -139,6 +163,7 @@ const EmployeeMusterRollPage = () => {
         const list = filterActiveEmployees(Array.isArray(response.data?.employees) ? response.data.employees : []);
         setEmployees(list);
         setMusterCodes(response.data?.codes || {});
+        setMusterLabels(response.data?.labels || {});
         const deptSet = new Set(list.map((emp) => emp.department).filter(Boolean));
         setDepartments([...deptSet]);
       } catch (fetchError) {
@@ -151,6 +176,7 @@ const EmployeeMusterRollPage = () => {
         }
         setEmployees([]);
         setMusterCodes({});
+        setMusterLabels({});
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -190,8 +216,14 @@ const EmployeeMusterRollPage = () => {
     const employee = employees.find((emp) => emp._id === employeeId);
     const dateKey = getISTDateString(date);
     const code = musterCodes[employeeId]?.[dateKey];
-    if (code && statusByCode[code]) return statusByCode[code];
-    return musterStatusFromSummary(null, dateKey, employee);
+    const base = code && statusByCode[code]
+      ? statusByCode[code]
+      : musterStatusFromSummary(null, dateKey, employee);
+    const holidayName = musterLabels[employeeId]?.[dateKey];
+    if (base.code === 'HL' && holidayName) {
+      return { ...base, label: holidayName };
+    }
+    return base;
   };
 
   const isEmployeeExpectedToWork = (employee, date) => {
@@ -222,9 +254,8 @@ const EmployeeMusterRollPage = () => {
         if (shouldBeWorking) {
           totalWorkingEmployees++;
           
-          if (status.code === 'P') {
-            presentCount++;
-          } else if (status.code === 'A') {
+          presentCount += presentCredit(status.code);
+          if (status.code === 'A') {
             absentCount++;
           }
         }
@@ -239,7 +270,7 @@ const EmployeeMusterRollPage = () => {
     });
     
     return summary;
-  }, [filteredEmployees, monthDays, musterCodes, employees]);
+  }, [filteredEmployees, monthDays, musterCodes, musterLabels, employees]);
 
   const handleExport = async () => {
     if (exporting || loading) return;
@@ -276,7 +307,7 @@ const EmployeeMusterRollPage = () => {
         let workingDays = 0;
         const dayCells = monthDays.map((day) => {
           const status = getAttendanceStatusForEmployee(employee._id, day);
-          if (status.code === 'P') presentDays += 1;
+          presentDays += presentCredit(status.code);
           if (status.code === 'A') absentDays += 1;
           if (isEmployeeExpectedToWork(employee, day)) workingDays += 1;
           return {
@@ -292,7 +323,7 @@ const EmployeeMusterRollPage = () => {
         return [
           { content: `${employee.employeeCode || ''}\n${employee.fullName || ''}`, styles: { halign: 'left', fontStyle: 'bold', textColor: [31, 41, 55] } },
           ...dayCells,
-          { content: `${presentDays} / ${absentDays}\n${percentage}%`, styles: { fillColor: [248, 249, 251], textColor: [31, 41, 55], fontStyle: 'bold' } },
+          { content: `${formatCount(presentDays)} / ${formatCount(absentDays)}\n${percentage}%`, styles: { fillColor: [248, 249, 251], textColor: [31, 41, 55], fontStyle: 'bold' } },
         ];
       });
 
@@ -301,12 +332,12 @@ const EmployeeMusterRollPage = () => {
         ...monthDays.map((day) => {
           const summary = getDailySummary[getISTDateString(day)] || { present: 0, absent: 0 };
           return {
-            content: `${summary.present}\n${summary.absent}`,
+            content: `${formatCount(summary.present)}\n${formatCount(summary.absent)}`,
             styles: { fillColor: [248, 249, 251], textColor: [31, 41, 55], fontStyle: 'bold' },
           };
         }),
         {
-          content: `${monthTotals.present} / ${monthTotals.absent}\n${monthTotals.percentage}%`,
+          content: `${formatCount(monthTotals.present)} / ${formatCount(monthTotals.absent)}\n${monthTotals.percentage}%`,
           styles: { fillColor: [232, 241, 251], textColor: [31, 41, 55], fontStyle: 'bold' },
         },
       ]);
@@ -321,7 +352,7 @@ const EmployeeMusterRollPage = () => {
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(8);
       doc.setTextColor(90, 98, 104);
-      doc.text(legendItems.map((item) => item.label).join('     '), margin, 19);
+      doc.text(legendItems.map((item) => `${item.code} ${item.label}`).join('     '), margin, 19);
 
       autoTable(doc, {
         startY: 23,
@@ -416,16 +447,18 @@ const EmployeeMusterRollPage = () => {
   }, [getDailySummary]);
 
   const legendItems = [
-    { label: 'P Present', color: '#1e8e4e', bg: '#eafaf1' },
-    { label: 'HD Half day', color: '#c62828', bg: '#ffebee' },
-    { label: 'A Absent', color: '#d32f2f', bg: '#ffeaea' },
-    { label: 'HL Holiday', color: '#6c5ce7', bg: '#f0f0ff' },
-    { label: 'W Weekend', color: '#b8860b', bg: '#fff8e1' },
-    { label: 'HF Half day', color: '#1e88e5', bg: '#e3f2fd' },
-    { label: 'FF Full day', color: '#1e88e5', bg: '#e3f2fd' },
-    { label: 'L Leave', color: '#d32f2f', bg: '#ffeaea' },
-    { label: 'N/A', color: '#6c757d', bg: '#f4f6f8' }
+    { code: STATUS.P.code, label: 'Present', color: STATUS.P.color, bg: STATUS.P.bgColor },
+    { code: STATUS.HD.code, label: 'Half day', color: STATUS.HD.color, bg: STATUS.HD.bgColor },
+    { code: STATUS.A.code, label: 'Absent', color: STATUS.A.color, bg: STATUS.A.bgColor },
+    { code: STATUS.HL.code, label: 'Holiday', color: STATUS.HL.color, bg: STATUS.HL.bgColor },
+    { code: STATUS.W.code, label: 'Weekend', color: STATUS.W.color, bg: STATUS.W.bgColor },
+    { code: STATUS.HF.code, label: 'Half leave', color: STATUS.HF.color, bg: STATUS.HF.bgColor },
+    { code: STATUS.FF.code, label: 'Full leave', color: STATUS.FF.color, bg: STATUS.FF.bgColor },
+    { code: STATUS.L.code, label: 'Leave', color: STATUS.L.color, bg: STATUS.L.bgColor },
+    { code: STATUS.NA.code, label: 'Not applicable', color: STATUS.NA.color, bg: STATUS.NA.bgColor },
   ];
+
+  const todayKey = getISTDateString(new Date());
 
   return (
     <div className="muster-roll-page">
@@ -462,13 +495,16 @@ const EmployeeMusterRollPage = () => {
             <ArrowRight />
           </IconButton>
         </div>
+        <span className="muster-count">
+          {filteredEmployees.length} {filteredEmployees.length === 1 ? 'employee' : 'employees'}
+        </span>
         <TextField
           className="muster-search"
           placeholder="Search employees..."
           value={searchTerm}
           onChange={(e) => setSearchTerm(e.target.value)}
           InputProps={{
-            startAdornment: <Search sx={{ mr: 1, color: '#d32f2f', fontSize: 20 }} />
+            startAdornment: <Search sx={{ mr: 1, color: '#8e8e93', fontSize: 18 }} />
           }}
           size="small"
         />
@@ -526,8 +562,12 @@ const EmployeeMusterRollPage = () => {
                   <th className="muster-sticky">Employee</th>
                   {monthDays.map((day) => {
                     const weekend = day.getDay() === 0 || day.getDay() === 6;
+                    const isToday = getISTDateString(day) === todayKey;
                     return (
-                      <th key={day.toISOString()} className={weekend ? 'is-weekend' : undefined}>
+                      <th
+                        key={day.toISOString()}
+                        className={[weekend ? 'is-weekend' : '', isToday ? 'is-today' : ''].filter(Boolean).join(' ') || undefined}
+                      >
                         <div className="muster-day-head">
                           <span className="muster-day-num">{day.getDate()}</span>
                           <span className="muster-day-dow">
@@ -537,7 +577,7 @@ const EmployeeMusterRollPage = () => {
                       </th>
                     );
                   })}
-                  <th title="Present, absent, and attendance percentage">Sum</th>
+                  <th title="Present / absent. A half day counts as 0.5 present.">Sum</th>
                 </tr>
               </thead>
               <tbody>
@@ -553,44 +593,68 @@ const EmployeeMusterRollPage = () => {
                   let workingDays = 0;
                   const cells = monthDays.map((day) => {
                     const status = getAttendanceStatusForEmployee(employee._id, day);
-                    if (status.code === 'P') presentDays += 1;
+                    presentDays += presentCredit(status.code);
                     if (status.code === 'A') absentDays += 1;
                     if (isEmployeeExpectedToWork(employee, day)) workingDays += 1;
                     return { day, status };
                   });
                   const percentage = workingDays > 0 ? Math.round((presentDays / workingDays) * 100) : 0;
+                  const tone = toneForName(employee.fullName);
 
                   return (
                     <tr key={employee._id}>
                       <td className="muster-sticky">
-                        <div className="muster-employee">
-                          <Avatar sx={{ width: 34, height: 34, fontSize: 15, bgcolor: '#2c3e50' }}>
-                            {employee.fullName.charAt(0)}
+                        <div className="muster-employee" title={`${employee.fullName || ''} · ${employee.employeeCode || ''}`}>
+                          <Avatar
+                            className="muster-avatar"
+                            sx={{
+                              width: 22,
+                              height: 22,
+                              fontSize: 11,
+                              fontWeight: 650,
+                              bgcolor: tone.bg,
+                              color: tone.fg,
+                            }}
+                          >
+                            {(employee.fullName || '?').charAt(0)}
                           </Avatar>
                           <div className="muster-employee-text">
-                            <span className="muster-employee-code">{employee.employeeCode}</span>
                             <span className="muster-employee-name">{employee.fullName}</span>
+                            <span className="muster-employee-code">{employee.employeeCode}</span>
                           </div>
                         </div>
                       </td>
-                      {cells.map(({ day, status }) => (
-                        <td
-                          key={day.toISOString()}
-                          className="muster-status"
-                          title={`${day.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} · ${status.label}`}
-                          style={{ backgroundColor: status.bgColor, color: status.color }}
-                        >
-                          {status.code}
-                        </td>
-                      ))}
+                      {cells.map(({ day, status }) => {
+                        const weekend = day.getDay() === 0 || day.getDay() === 6;
+                        const isToday = getISTDateString(day) === todayKey;
+                        return (
+                          <td
+                            key={day.toISOString()}
+                            className={['muster-status', weekend ? 'is-weekend' : '', isToday ? 'is-today' : ''].filter(Boolean).join(' ')}
+                            title={`${employee.fullName} · ${day.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} · ${status.label}`}
+                          >
+                            <span
+                              className={`muster-pill${status.code === 'N/A' ? ' is-muted' : ''}`}
+                              style={{ color: status.color, backgroundColor: status.bgColor }}
+                            >
+                              {status.code}
+                            </span>
+                          </td>
+                        );
+                      })}
                       <td
                         className="muster-summary-cell"
-                        title={`Present ${presentDays}, Absent ${absentDays}, ${percentage}%`}
+                        title={`Present ${formatCount(presentDays)} (half day = 0.5), Absent ${formatCount(absentDays)}, ${percentage}%`}
                       >
-                        <div className="muster-mini-sum">
-                          <span className="p">{presentDays}</span>
-                          <span className="a">{absentDays}</span>
-                          <span className="pct">{percentage}%</span>
+                        <div className="muster-sum">
+                          <div className="muster-sum-nums">
+                            <span className="p">{formatCount(presentDays)}</span>
+                            <span className="sep">/</span>
+                            <span className="a">{formatCount(absentDays)}</span>
+                          </div>
+                          <div className="muster-sum-track" aria-hidden="true">
+                            <span style={{ width: `${percentage}%` }} />
+                          </div>
                         </div>
                       </td>
                     </tr>
@@ -604,22 +668,22 @@ const EmployeeMusterRollPage = () => {
                     return (
                       <td
                         key={day.toISOString()}
-                        title={`${summary.present} present, ${summary.absent} absent, ${summary.presentPercentage}%`}
+                        title={`${formatCount(summary.present)} present (half day = 0.5), ${formatCount(summary.absent)} absent, ${summary.presentPercentage}%`}
                       >
                         <div className="muster-mini-sum">
-                          <span className="p">{summary.present}</span>
-                          <span className="a">{summary.absent}</span>
+                          <span className="p">{formatCount(summary.present)}</span>
+                          <span className="a">{formatCount(summary.absent)}</span>
                         </div>
                       </td>
                     );
                   })}
                   <td
                     className="muster-total-cell"
-                    title={`Present ${monthTotals.present}, Absent ${monthTotals.absent}, ${monthTotals.percentage}%`}
+                    title={`Present ${formatCount(monthTotals.present)} (half day = 0.5), Absent ${formatCount(monthTotals.absent)}, ${monthTotals.percentage}%`}
                   >
                     <div className="muster-mini-sum">
-                      <span className="p">{monthTotals.present}</span>
-                      <span className="a">{monthTotals.absent}</span>
+                      <span className="p">{formatCount(monthTotals.present)}</span>
+                      <span className="a">{formatCount(monthTotals.absent)}</span>
                       <span className="pct">{monthTotals.percentage}%</span>
                     </div>
                   </td>
@@ -632,12 +696,11 @@ const EmployeeMusterRollPage = () => {
         <div className="muster-legend">
           <span className="muster-legend-label">Legend</span>
           {legendItems.map((item) => (
-            <span
-              key={item.label}
-              className="muster-chip"
-              style={{ color: item.color, backgroundColor: item.bg }}
-            >
-              {item.label}
+            <span key={item.code} className="muster-key">
+              <span className="muster-key-code" style={{ color: item.color, backgroundColor: item.bg }}>
+                {item.code}
+              </span>
+              <span className="muster-key-label">{item.label}</span>
             </span>
           ))}
         </div>

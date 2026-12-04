@@ -15,6 +15,7 @@ const {
     EXTRA_BREAK_ALLOWANCE_MINUTES,
     PAID_BREAK_ALLOWANCE_MINUTES 
 } = require('../config/shiftPolicy');
+const { assertAttendanceActionAllowed } = require('../utils/featurePermissionGate');
 
 const router = express.Router();
 
@@ -28,6 +29,12 @@ router.post('/start', authenticateToken, async (req, res) => {
     }
 
     try {
+        const gateUser = await User.findById(userId).select('featurePermissions').lean();
+        const breakGate = assertAttendanceActionAllowed(gateUser, 'breakStart');
+        if (!breakGate.ok) {
+            return res.status(breakGate.status).json({ error: breakGate.error, code: breakGate.code });
+        }
+
         const log = await AttendanceLog.findOne({ user: userId, attendanceDate: today });
         if (!log) return res.status(400).json({ error: 'You must be clocked in to start a break.' });
         
@@ -109,6 +116,12 @@ router.post('/end', authenticateToken, async (req, res) => {
     const today = getISTDateString();
 
     try {
+        const gateUser = await User.findById(userId).select('featurePermissions').lean();
+        const breakGate = assertAttendanceActionAllowed(gateUser, 'breakEnd');
+        if (!breakGate.ok) {
+            return res.status(breakGate.status).json({ error: breakGate.error, code: breakGate.code });
+        }
+
         const log = await AttendanceLog.findOne({ user: userId, attendanceDate: today });
         if (!log) return res.status(400).json({ error: 'Cannot find attendance log for today.' });
 
@@ -211,6 +224,12 @@ router.post('/request-extra', authenticateToken, async (req, res) => {
     const today = getISTDateString();
     if (!reason || reason.trim().length === 0) return res.status(400).json({ error: 'A reason is required.' });
     try {
+        const gateUser = await User.findById(userId).select('featurePermissions').lean();
+        const extraGate = assertAttendanceActionAllowed(gateUser, 'requestExtraBreak');
+        if (!extraGate.ok) {
+            return res.status(extraGate.status).json({ error: extraGate.error, code: extraGate.code });
+        }
+
         const log = await AttendanceLog.findOne({ user: userId, attendanceDate: today });
         if (!log) return res.status(400).json({ error: 'You must be clocked in.' });
         const existingRequest = await ExtraBreakRequest.findOne({ user: userId, attendanceLog: log._id });
@@ -228,7 +247,25 @@ router.post('/request-extra', authenticateToken, async (req, res) => {
         // Invalidate dashboard cache to ensure new extra break request appears in recent activity
         const cacheService = require('../services/cacheService');
         cacheService.invalidateDashboard(today);
-        
+
+        // Recent Activity is driven by attendance_log_updated. Break start/end already emit it;
+        // a request does not change the log, so it must emit explicitly or the open dashboard stays stale.
+        try {
+            const { getIO } = require('../socketManager');
+            const io = getIO();
+            if (io) {
+                io.emit('attendance_log_updated', {
+                    logId: log._id,
+                    userId,
+                    attendanceDate: today,
+                    timestamp: getISTNow().toISOString(),
+                    message: `${user?.fullName || 'Employee'} requested an extra break`
+                });
+            }
+        } catch (socketError) {
+            console.error('Failed to emit Socket.IO event:', socketError);
+        }
+
         res.status(201).json({ message: 'Your request has been sent for approval.', request: newRequest });
     } catch (error) {
         console.error('Extra Break Request Error:', error);

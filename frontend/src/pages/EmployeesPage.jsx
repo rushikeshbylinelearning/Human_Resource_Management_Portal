@@ -213,8 +213,9 @@ const EmployeesPage = () => {
             // Previously, any search triggered ?all=true fetching the entire employee list.
             // Now we pass the search term to the backend and always get a paginated slice.
             const searchParam = currentSearch ? `&search=${encodeURIComponent(currentSearch)}` : '';
+            // includeAdmins: role changes to/from Admin must remain visible on this page
             const empsRes = await api.get(
-                `/admin/employees?page=${page + 1}&limit=${rowsPerPage}&status=active${searchParam}`
+                `/admin/employees?page=${page + 1}&limit=${rowsPerPage}&status=active&includeAdmins=true${searchParam}`
             );
             
             let emps = [];
@@ -310,7 +311,7 @@ const EmployeesPage = () => {
             
             // Fetch all employees and find the one we need
             // This is necessary because there's no single employee GET endpoint
-            api.get('/admin/employees?all=true')
+            api.get('/admin/employees?all=true&includeAdmins=true')
                 .then(({ data }) => {
                     const employeeList = Array.isArray(data) ? data : [];
                     const employee = employeeList.find(emp => emp._id === employeeId || emp._id?.toString() === employeeId);
@@ -383,7 +384,23 @@ const EmployeesPage = () => {
         try {
             if (selectedEmployee) {
                 const { data } = await api.put(`/admin/employees/${selectedEmployee._id}`, employeeData);
-                setSnackbar({ open: true, message: data.message || 'Employee updated successfully!', severity: 'success' });
+                const nextRole = data?.employee?.role || employeeData.role;
+                const roleNote = data?.roleChanged
+                    ? ` Role is now ${nextRole}.`
+                    : '';
+                setSnackbar({
+                    open: true,
+                    message: (data.message || 'Employee updated successfully!') + roleNote,
+                    severity: 'success',
+                });
+                if (data?.employee) {
+                    setSelectedEmployee((prev) => (prev ? { ...prev, ...data.employee } : prev));
+                    setProfileDialog((prev) => (
+                        prev.employee && String(prev.employee._id) === String(data.employee._id)
+                            ? { ...prev, employee: { ...prev.employee, ...data.employee } }
+                            : prev
+                    ));
+                }
             } else {
                 const { data } = await api.post('/admin/employees', employeeData);
                 setSnackbar({ open: true, message: data.message || 'Employee added successfully!', severity: 'success' });
@@ -846,9 +863,15 @@ const EmployeesPage = () => {
                 mode={profileDialog.mode}
                 employee={profileDialog.employee}
                 onClose={handleCloseProfileDialog}
-                onSaved={async () => {
+                onSaved={async (updatedEmployee) => {
+                    if (updatedEmployee) {
+                        setProfileDialog((prev) => (
+                            prev.open
+                                ? { ...prev, employee: { ...prev.employee, ...updatedEmployee } }
+                                : prev
+                        ));
+                    }
                     await fetchInitialData();
-                    handleCloseProfileDialog();
                 }}
                 onOpenAdvancedEditor={profileDialog.employee ? handleOpenAdvancedEditor : undefined}
             />

@@ -310,15 +310,14 @@ const AttendanceSummaryPage = () => {
             const dateString = formatISTDate(date);
             
             // Use backend computed fields - NO RECALCULATION
-            const firstIn = log?.firstIn ? formatTimeForDisplay(log.firstIn) : '-';
-            const lastOut = log?.lastOut ? formatTimeForDisplay(log.lastOut) : '-';
-            const totalHours = log?.totalWorkedMinutes ? formatDuration(log.totalWorkedMinutes) : '-';
-            const paidBreak = log?.breaksSummary?.paid ? formatDuration(log.breaksSummary.paid) : '00:00';
-            const unpaidBreak = log?.breaksSummary?.unpaid ? formatDuration(log.breaksSummary.unpaid) : '00:00';
-            const payableHours = log?.payableMinutes ? formatDuration(log.payableMinutes) : '-';
-            
-            // Get status from backend via shared utility
             const statusInfo = getDisplayStatus(log, log?.holidayInfo, log?.leaveInfo);
+            const isHolidayRow = typeof statusInfo.status === 'string' && statusInfo.status.startsWith('Holiday');
+            const firstIn = !isHolidayRow && log?.firstIn ? formatTimeForDisplay(log.firstIn) : '-';
+            const lastOut = !isHolidayRow && log?.lastOut ? formatTimeForDisplay(log.lastOut) : '-';
+            const totalHours = !isHolidayRow && log?.totalWorkedMinutes ? formatDuration(log.totalWorkedMinutes) : '-';
+            const paidBreak = !isHolidayRow && log?.breaksSummary?.paid ? formatDuration(log.breaksSummary.paid) : (isHolidayRow ? '-' : '00:00');
+            const unpaidBreak = !isHolidayRow && log?.breaksSummary?.unpaid ? formatDuration(log.breaksSummary.unpaid) : (isHolidayRow ? '-' : '00:00');
+            const payableHours = !isHolidayRow && log?.payableMinutes ? formatDuration(log.payableMinutes) : '-';
             
             const shift = user?.shiftGroup?.shiftName || 'Morning';
             

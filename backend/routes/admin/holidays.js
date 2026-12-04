@@ -7,9 +7,11 @@ const router = express.Router();
 
 const authenticateToken = require('../../middleware/authenticateToken');
 const isAdminOrHr = require('../../middleware/requireAdminOrHr');
+const { requireFinePermission } = require('../../middleware/requireFinePermission');
+const requireHolidaysManage = requireFinePermission('holidays.manage');
 const Holiday = require('../../models/Holiday');
 
-router.get('/holidays', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.get('/holidays', [authenticateToken, isAdminOrHr, requireHolidaysManage], async (req, res) => {
     try {
         const holidays = await Holiday.find().lean();
         // Sort: valid dates first (ASC), then tentative holidays at bottom (alphabetically)
@@ -29,7 +31,7 @@ router.get('/holidays', [authenticateToken, isAdminOrHr], async (req, res) => {
         res.status(500).json({ error: 'Failed to fetch holidays.' });
     }
 });
-router.post('/holidays', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.post('/holidays', [authenticateToken, isAdminOrHr, requireHolidaysManage], async (req, res) => {
     const { name, date } = req.body;
     if (!name || !date) {
         return res.status(400).json({ error: 'Holiday name and date are required.' });
@@ -45,7 +47,7 @@ router.post('/holidays', [authenticateToken, isAdminOrHr], async (req, res) => {
         res.status(500).json({ error: 'Failed to add holiday.' });
     }
 });
-router.delete('/holidays/:id', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.delete('/holidays/:id', [authenticateToken, isAdminOrHr, requireHolidaysManage], async (req, res) => {
     try {
         const holiday = await Holiday.findByIdAndDelete(req.params.id);
         if (!holiday) {
@@ -59,7 +61,7 @@ router.delete('/holidays/:id', [authenticateToken, isAdminOrHr], async (req, res
 
 // POST /api/admin/holidays/bulk-upload
 // Bulk upload holidays from Excel file
-router.post('/holidays/bulk-upload', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.post('/holidays/bulk-upload', [authenticateToken, isAdminOrHr, requireHolidaysManage], async (req, res) => {
     const { holidays } = req.body;
 
     if (!holidays || !Array.isArray(holidays) || holidays.length === 0) {

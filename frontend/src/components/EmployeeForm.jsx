@@ -8,6 +8,8 @@ import CloseIcon from '@mui/icons-material/Close';
 import OrgAssignmentFields from './OrgAssignmentFields';
 import { resolveOrgFields, inferTrackFromDesignation } from '../utils/orgFieldOptions';
 import { SkeletonBox } from '../components/SkeletonLoaders';
+import { useAuth } from '../context/AuthContext';
+import { ASSIGNABLE_ROLE_OPTIONS } from '../utils/roleUtils';
 
 const initialFormState = {
     employeeCode: '',
@@ -33,7 +35,7 @@ const initialFormState = {
     }
 };
 
-const roles = ['Admin', 'HR', 'Employee', 'Intern', 'Operations'];
+const roles = ASSIGNABLE_ROLE_OPTIONS;
 const satPolicies = ['Week 1 & 3 Off', 'Week 2 & 4 Off', 'All Saturdays Working', 'All Saturdays Off'];
 const employmentStatuses = ['Intern', 'Probation', 'Permanent'];
 const allWeekDays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -120,6 +122,10 @@ function applyTrackPolicy(prev, designation) {
 }
 
 const EmployeeForm = ({ open, onClose, onSave, employee, shifts, isSaving }) => {
+    const { user: currentUser } = useAuth();
+    const assignableRoles = currentUser?.role === 'Admin'
+        ? roles
+        : roles.filter((r) => r !== 'Admin');
     const [formData, setFormData] = useState(initialFormState);
     const [errors, setErrors] = useState({});
     const lastAutoDesignation = useRef('');
@@ -198,6 +204,9 @@ const EmployeeForm = ({ open, onClose, onSave, employee, shifts, isSaving }) => 
         if (!isEditing && !formData.password) tempErrors.password = 'Password is required for new employees.';
         if (formData.employmentStatus === 'Probation' && !formData.probationDurationMonths) {
             tempErrors.probationDurationMonths = 'Select a probation duration.';
+        }
+        if (isEditing && employee?.employmentStatus === 'Intern' && formData.employmentStatus === 'Probation') {
+            tempErrors.employmentStatus = 'Convert this intern from Probation Management so probation starts on the conversion date.';
         }
         setErrors(tempErrors);
         return Object.keys(tempErrors).length === 0;
@@ -373,7 +382,7 @@ const EmployeeForm = ({ open, onClose, onSave, employee, shifts, isSaving }) => 
                             <FormControl fullWidth size="small" sx={selectSx}>
                                 <InputLabel>Role</InputLabel>
                                 <Select name="role" label="Role" value={formData.role} onChange={handleChange}>
-                                    {roles.map(r => <MenuItem key={r} value={r}>{r}</MenuItem>)}
+                                    {assignableRoles.map(r => <MenuItem key={r} value={r}>{r}</MenuItem>)}
                                 </Select>
                             </FormControl>
                         </Grid>
@@ -410,6 +419,11 @@ const EmployeeForm = ({ open, onClose, onSave, employee, shifts, isSaving }) => 
                                     {employmentStatuses.map(s => <MenuItem key={s} value={s}>{s}</MenuItem>)}
                                 </Select>
                             </FormControl>
+                            {errors.employmentStatus && (
+                                <Typography variant="caption" color="error.main" sx={{ mt: 0.5, display: 'block' }}>
+                                    {errors.employmentStatus}
+                                </Typography>
+                            )}
                         </Grid>
                         {formData.employmentStatus === 'Probation' && (
                             <Grid size={{ xs: 12, sm: 6 }}>

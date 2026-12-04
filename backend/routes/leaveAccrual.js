@@ -8,6 +8,8 @@
 const express = require('express');
 const router = express.Router();
 const authenticateToken = require('../middleware/authenticateToken');
+const { requireFinePermission } = require('../middleware/requireFinePermission');
+const requireLeaveAccrualManage = requireFinePermission('leave.accrual.manage');
 const LeaveAccrualService = require('../services/LeaveAccrualService');
 const LeaveAccrualLock = require('../models/LeaveAccrualLock');
 const LeaveLedger = require('../models/LeaveLedger');
@@ -31,7 +33,7 @@ const isAdminOrHr = async (req, res, next) => {
  * POST /api/leave-accrual/process
  * Manually trigger leave accrual for a specific month
  */
-router.post('/process', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.post('/process', [authenticateToken, isAdminOrHr, requireLeaveAccrualManage], async (req, res) => {
     try {
         const { month, year, dryRun = false, employeeIds } = req.body;
 
@@ -77,7 +79,7 @@ router.post('/process', [authenticateToken, isAdminOrHr], async (req, res) => {
  * GET /api/leave-accrual/history
  * Get accrual processing history
  */
-router.get('/history', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.get('/history', [authenticateToken, isAdminOrHr, requireLeaveAccrualManage], async (req, res) => {
     try {
         const { limit = 12, status } = req.query;
 
@@ -109,7 +111,7 @@ router.get('/history', [authenticateToken, isAdminOrHr], async (req, res) => {
  * GET /api/leave-accrual/employee/:employeeId
  * Get accrual history for a specific employee
  */
-router.get('/employee/:employeeId', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.get('/employee/:employeeId', [authenticateToken, isAdminOrHr, requireLeaveAccrualManage], async (req, res) => {
     try {
         const { employeeId } = req.params;
         const { limit = 50, leaveType } = req.query;
@@ -138,7 +140,7 @@ router.get('/employee/:employeeId', [authenticateToken, isAdminOrHr], async (req
  * POST /api/leave-accrual/adjust
  * Manual leave balance adjustment (admin only)
  */
-router.post('/adjust', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.post('/adjust', [authenticateToken, isAdminOrHr, requireLeaveAccrualManage], async (req, res) => {
     try {
         const { employeeId, leaveType, amount, reason } = req.body;
 
@@ -193,7 +195,7 @@ router.post('/adjust', [authenticateToken, isAdminOrHr], async (req, res) => {
  * GET /api/leave-accrual/verify/:employeeId
  * Verify balance integrity for an employee
  */
-router.get('/verify/:employeeId', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.get('/verify/:employeeId', [authenticateToken, isAdminOrHr, requireLeaveAccrualManage], async (req, res) => {
     try {
         const { employeeId } = req.params;
 
@@ -221,7 +223,7 @@ router.get('/verify/:employeeId', [authenticateToken, isAdminOrHr], async (req, 
  * GET /api/leave-accrual/status
  * Get current accrual system status
  */
-router.get('/status', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.get('/status', [authenticateToken, isAdminOrHr, requireLeaveAccrualManage], async (req, res) => {
     try {
         const now = getISTNow();
         const { month, year } = getISTDateParts(now);
@@ -271,7 +273,7 @@ router.get('/status', [authenticateToken, isAdminOrHr], async (req, res) => {
  * GET /api/leave-accrual/ledger
  * Get leave ledger entries with filters
  */
-router.get('/ledger', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.get('/ledger', [authenticateToken, isAdminOrHr, requireLeaveAccrualManage], async (req, res) => {
     try {
         const {
             employeeId,

@@ -9,6 +9,8 @@ const express = require('express');
 const router  = express.Router();
 const authenticateToken         = require('../middleware/authenticateToken');
 const uploadKycDocumentToR2     = require('../middleware/uploadKycDocumentToR2');
+const { requireFinePermission } = require('../middleware/requireFinePermission');
+const requireKycAdmin = requireFinePermission('kyc.admin.manage');
 const ctrl                      = require('../controllers/kycController');
 
 const isAdminOrHr = (req, res, next) => {
@@ -44,18 +46,18 @@ router.get('/view/:docId', authenticateToken, ctrl.viewDocument);
 
 // ─── Admin / HR endpoints ─────────────────────────────────────────────────────
 // All KYC records for a specific employee
-router.get('/admin/employee/:employeeId', authenticateToken, isAdminOrHr, ctrl.getEmployeeDocuments);
+router.get('/admin/employee/:employeeId', authenticateToken, isAdminOrHr, requireKycAdmin, ctrl.getEmployeeDocuments);
 
 // Paginated list across all employees
-router.get('/admin/all', authenticateToken, isAdminOrHr, ctrl.getAllDocuments);
+router.get('/admin/all', authenticateToken, isAdminOrHr, requireKycAdmin, ctrl.getAllDocuments);
 
 // Verify a document
-router.post('/admin/verify/:docId', authenticateToken, isAdminOrHr, ctrl.verifyDocument);
+router.post('/admin/verify/:docId', authenticateToken, isAdminOrHr, requireKycAdmin, ctrl.verifyDocument);
 
 // Reject a document (requires a reason in the body)
-router.post('/admin/reject/:docId', authenticateToken, isAdminOrHr, ctrl.rejectDocument);
+router.post('/admin/reject/:docId', authenticateToken, isAdminOrHr, requireKycAdmin, ctrl.rejectDocument);
 
 // Delete the current uploaded file for a document type
-router.delete('/admin/:docId', authenticateToken, isAdminOrHr, ctrl.deleteDocument);
+router.delete('/admin/:docId', authenticateToken, isAdminOrHr, requireKycAdmin, ctrl.deleteDocument);
 
 module.exports = router;

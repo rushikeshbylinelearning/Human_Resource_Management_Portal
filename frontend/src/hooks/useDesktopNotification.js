@@ -66,6 +66,7 @@ const useDesktopNotification = () => {
         tag: options.tag || `notification-${Date.now()}`,
         requireInteraction: false,
         silent: false,
+        renotify: options.renotify === true,
       });
 
       if (options.onClick) {

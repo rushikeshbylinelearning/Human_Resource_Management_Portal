@@ -163,7 +163,26 @@ const DailyTimelineRow = ({ dayData, onClick }) => {
     // Check if there's a half day leave
     const isHalfDayLeave = leave?.leaveType && leave.leaveType.startsWith('Half Day');
 
+    const isHolidayDay = typeof status === 'string' && (status.startsWith('Holiday') || status === 'Holiday');
+    const holidayName = dayData.holiday?.name
+        || log?.holidayInfo?.name
+        || (typeof log?.overrideHolidayName === 'string' && log.overrideHolidayName.trim())
+        || (isHolidayDay ? status.replace(/^Holiday\s*-\s*/, '').trim() : '')
+        || 'Holiday';
+
     const renderTimelineContent = () => {
+        if (isHolidayDay) {
+            return (
+                <div className="timeline-content">
+                    <div className="timeline-line">
+                        <div className="status-line holiday-line"></div>
+                        <div className="status-label holiday-label">Holiday</div>
+                        <div className="holiday-name">{holidayName}</div>
+                    </div>
+                </div>
+            );
+        }
+
         if (log && log.sessions && log.sessions.length > 0) {
             const sessions = log.sessions;
             const checkInTime = log.firstIn || sessions[0]?.startTime;
@@ -359,21 +378,6 @@ const DailyTimelineRow = ({ dayData, onClick }) => {
             );
         }
 
-        // Handle different status types - use backend statusReason if available
-        if (status && (status.startsWith('Holiday') || status === 'Holiday')) {
-            const holidayName = log?.holidayInfo?.name || status.replace('Holiday - ', '') || 'Holiday';
-            const statusReason = log?.statusReason || `Holiday - ${holidayName}`;
-            return (
-                <div className="timeline-content">
-                    <div className="timeline-line">
-                        <div className="status-line holiday-line"></div>
-                        <div className="status-label holiday-label">Holiday</div>
-                        <div className="holiday-name">{holidayName}</div>
-                    </div>
-                </div>
-            );
-        }
-        
         // Weekly Off
         if (status === 'Weekly Off' || log?.isWeeklyOff) {
             const statusReason = log?.statusReason || 'Weekly Off';
@@ -539,7 +543,7 @@ const DailyTimelineRow = ({ dayData, onClick }) => {
             
             <div className="timeline-section">
                 <div className="check-time-display check-in-time">
-                    {getCheckInTime()}
+                    {isHolidayDay ? '—' : getCheckInTime()}
                 </div>
                 
                 <div className="timeline-content-wrapper">
@@ -547,13 +551,15 @@ const DailyTimelineRow = ({ dayData, onClick }) => {
                 </div>
                 
                 <div className="check-time-display check-out-time">
-                    {getCheckOutTime()}
+                    {isHolidayDay ? '—' : getCheckOutTime()}
                 </div>
             </div>
             
             <div className="hours-section">
-                <div className="hours-worked">
-                    {isToday && log && !log.clockOutTime ? durationInfo.formatted : durationInfo.formatted.slice(0, 5)} Hrs worked
+                <div className="hours-worked" style={isHolidayDay ? { color: '#6d28d9' } : undefined}>
+                    {isHolidayDay
+                        ? holidayName
+                        : `${isToday && log && !log.clockOutTime ? durationInfo.formatted : durationInfo.formatted.slice(0, 5)} Hrs worked`}
                 </div>
                 {leave?.leaveType && leave.leaveType.startsWith('Half Day') && (
                     <div style={{ 
@@ -566,7 +572,7 @@ const DailyTimelineRow = ({ dayData, onClick }) => {
                         {leave.leaveType}
                     </div>
                 )}
-                {log && isHalfDayMarked && !leave?.leaveType?.startsWith('Half Day') && (
+                {log && isHalfDayMarked && !isHolidayDay && !leave?.leaveType?.startsWith('Half Day') && (
                     <div style={{ 
                         fontSize: '0.7rem',
                         color: '#d32f2f',

@@ -22,7 +22,7 @@ const AttendanceLog = require('../models/AttendanceLog');
 const AttendanceSession = require('../models/AttendanceSession');
 const Holiday = require('../models/Holiday');
 const LeaveRequest = require('../models/LeaveRequest');
-const { resolveAttendanceStatus, generateDateRange } = require('../utils/attendanceStatusResolver');
+const { resolveAttendanceStatus, generateDateRange, readHolidayOverride } = require('../utils/attendanceStatusResolver');
 const { getGracePeriodMinutes } = require('../utils/gracePeriod');
 const { getISTDateString, parseISTDate, getShiftDateTimeIST } = require('../utils/istTime');
 const {
@@ -142,6 +142,10 @@ async function getEmployeeAttendanceSummary(employeeId, startDate, endDate, shar
                     halfDayReasonText: 1,
                     halfDaySource: 1,
                     overriddenByAdmin: 1,
+                    overrideType: 1,
+                    overrideReason: 1,
+                    overrideHolidayName: 1,
+                    adminOverride: 1,
                     lateMinutes: 1,
                     totalWorkingHours: 1,
                     leaveRequest: 1,
@@ -473,7 +477,7 @@ async function getMusterRoll(startDate, endDate) {
         AttendanceLog.find({
             attendanceDate: { $gte: startDateStr, $lte: endDateStr },
         })
-            .select('user attendanceDate clockInTime clockOutTime notes isHalfDay attendanceStatus lateMinutes logoutType autoLogoutReason overrideReason halfDayReasonCode halfDayReasonText halfDaySource overriddenByAdmin leaveRequest')
+            .select('user attendanceDate clockInTime clockOutTime notes isHalfDay attendanceStatus lateMinutes logoutType autoLogoutReason overrideReason overrideType overrideHolidayName adminOverride halfDayReasonCode halfDayReasonText halfDaySource overriddenByAdmin leaveRequest')
             .lean(),
         LeaveRequest.find({
             status: 'Approved',
@@ -521,6 +525,7 @@ async function getMusterRoll(startDate, endDate) {
 
     const todayKey = getISTDateString(new Date());
     const codes = {};
+    const labels = {};
 
     employees.forEach((employee) => {
         const employeeId = String(employee._id);
@@ -579,11 +584,27 @@ async function getMusterRoll(startDate, endDate) {
                 holidayInfo: statusInfo.holidayInfo,
             };
 
-            if (!resolved.isHoliday && !resolved.isWeeklyOff && !resolved.isLeave) {
+            const holidayOverride = readHolidayOverride(log);
+            if (holidayOverride) {
+                resolved = {
+                    ...resolved,
+                    attendanceStatus: 'Holiday',
+                    isHoliday: true,
+                    isAbsent: false,
+                    isWeeklyOff: false,
+                    isLeave: false,
+                    isHalfDay: false,
+                    holidayInfo: holidayOverride.holidayInfo,
+                };
+            } else if (!resolved.isHoliday && !resolved.isWeeklyOff && !resolved.isLeave) {
                 resolved = applySummaryHoursOverride(resolved, log, employee, gracePeriodMinutes, attendanceDate, todayKey);
             }
 
             dayCodes[attendanceDate] = musterCodeFromResolved(resolved, attendanceDate, employee, todayKey);
+            if (resolved.isHoliday && resolved.holidayInfo?.name) {
+                if (!labels[employeeId]) labels[employeeId] = {};
+                labels[employeeId][attendanceDate] = resolved.holidayInfo.name;
+            }
         });
 
         codes[employeeId] = dayCodes;
@@ -602,6 +623,7 @@ async function getMusterRoll(startDate, endDate) {
             createdAt: employee.createdAt,
         })),
         codes,
+        labels,
     };
 }
 

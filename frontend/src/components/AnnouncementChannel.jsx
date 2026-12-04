@@ -18,9 +18,9 @@ import Lock from "lucide-react/dist/esm/icons/lock";
 import OctagonX from "lucide-react/dist/esm/icons/octagon-x";
 import EmojiPicker from "./EmojiPicker";
 
-function sortMessagesChronologically(list) {
+function sortMessagesNewestFirst(list) {
   return [...list].sort(
-    (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
   );
 }
 
@@ -46,12 +46,12 @@ const AnnouncementChannel = ({ onClose, embedded = false, onMessagesChange, onAd
   const [teaBreakType, setTeaBreakType] = useState("morning");
   const [activeTeaBreak, setActiveTeaBreak] = useState(null);
   const [stoppingTeaBreak, setStoppingTeaBreak] = useState(false);
-  const messagesEndRef = useRef(null);
   const messagesContainerRef = useRef(null);
   const messageRefs = useRef({});
   const inputRef = useRef(null);
   const { user, token } = useAuth();
   const isInitialLoad = useRef(true);
+  const loadingMoreRef = useRef(false);
 
   const isAdminOrHr = ['Admin', 'HR'].includes(user?.role);
 
@@ -101,60 +101,52 @@ const AnnouncementChannel = ({ onClose, embedded = false, onMessagesChange, onAd
     }
   };
 
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  const scrollFeedToTop = () => {
+    const container = messagesContainerRef.current;
+    if (container) container.scrollTop = 0;
   };
 
   const loadMoreMessages = async () => {
-    if (loadingMore || !hasMore || messages.length === 0) return;
+    if (loadingMoreRef.current || !hasMore || messages.length === 0) return;
 
     try {
+      loadingMoreRef.current = true;
       setLoadingMore(true);
-      const oldestMessage = messages[0];
+      const oldestMessage = messages[messages.length - 1];
       const { data } = await api.get(`/announcements?limit=50&before=${oldestMessage._id}`);
       
       if (data.messages && data.messages.length > 0) {
-        // Preserve scroll position
-        const container = messagesContainerRef.current;
-        const oldScrollHeight = container?.scrollHeight || 0;
-        
         setMessages((prev) => {
-          const combined = [...data.messages, ...prev];
-          // Remove duplicates based on _id
+          const combined = [...prev, ...data.messages];
           const unique = combined.filter((msg, index, self) => 
             index === self.findIndex((m) => m._id === msg._id)
           );
-          return sortMessagesChronologically(unique);
+          return sortMessagesNewestFirst(unique);
         });
         setHasMore(data.hasMore);
-
-        // Restore scroll position after new messages are added
-        setTimeout(() => {
-          if (container) {
-            const newScrollHeight = container.scrollHeight;
-            container.scrollTop = newScrollHeight - oldScrollHeight;
-          }
-        }, 0);
       } else {
         setHasMore(false);
       }
     } catch (error) {
       console.error("Error loading more messages:", error);
     } finally {
+      loadingMoreRef.current = false;
       setLoadingMore(false);
     }
   };
 
-  // Infinite scroll handler
+  // Older posts sit below the latest ones, so load more near the bottom.
   const handleScroll = useCallback(() => {
     const container = messagesContainerRef.current;
-    if (!container) return;
+    if (!container || !hasMore || loadingMoreRef.current) return;
+    if (container.scrollHeight <= container.clientHeight + 8) return;
 
-    // Check if scrolled to top (within 100px)
-    if (container.scrollTop < 100 && hasMore && !loadingMore) {
+    const distanceFromBottom =
+      container.scrollHeight - container.scrollTop - container.clientHeight;
+    if (distanceFromBottom < 160) {
       loadMoreMessages();
     }
-  }, [hasMore, loadingMore, messages.length]);
+  }, [hasMore, messages.length]);
 
   // Attach scroll listener
   useEffect(() => {
@@ -181,9 +173,12 @@ const AnnouncementChannel = ({ onClose, embedded = false, onMessagesChange, onAd
       setMessages((prev) => {
         const exists = prev.some((m) => String(m._id) === String(msg._id));
         if (exists) return prev;
-        return sortMessagesChronologically([...prev, msg]);
+        return sortMessagesNewestFirst([msg, ...prev]);
       });
-      setTimeout(scrollToBottom, 100);
+      const container = messagesContainerRef.current;
+      if (container && container.scrollTop < 80) {
+        requestAnimationFrame(scrollFeedToTop);
+      }
     };
 
     // Listen for announcement updates
@@ -202,11 +197,15 @@ const AnnouncementChannel = ({ onClose, embedded = false, onMessagesChange, onAd
         const updated = prev.map((m) =>
           String(m._id) === String(msg._id) ? msg : m
         );
-        return sortMessagesChronologically(updated);
+        return sortMessagesNewestFirst(updated);
       });
     };
 
-    const handleTeaBreakStarted = () => {
+    const handleTeaBreakStarted = (payload) => {
+      if (payload?.announcementId && (payload.clockedInEligible || payload.bannerOnly)) {
+        setActiveTeaBreak(payload);
+        return;
+      }
       fetchActiveTeaBreak();
     };
     const handleTeaBreakStopped = (data) => {
@@ -245,17 +244,16 @@ const AnnouncementChannel = ({ onClose, embedded = false, onMessagesChange, onAd
   }, [messages, onMessagesChange]);
 
   useEffect(() => {
-    if (isInitialLoad.current) {
-      scrollToBottom();
-      isInitialLoad.current = false;
-    }
-  }, [messages]);
+    if (loading || !isInitialLoad.current) return;
+    scrollFeedToTop();
+    isInitialLoad.current = false;
+  }, [loading]);
 
   const fetchMessages = async () => {
     try {
       setLoading(true);
       const { data } = await api.get("/announcements?limit=50");
-      setMessages(sortMessagesChronologically(data.messages || data)); // Support both new and old format
+      setMessages(sortMessagesNewestFirst(data.messages || data));
       setHasMore(data.hasMore !== undefined ? data.hasMore : false);
     } catch (error) {
       console.error("Error fetching announcements:", error);
@@ -278,8 +276,8 @@ const AnnouncementChannel = ({ onClose, embedded = false, onMessagesChange, onAd
       const { data } = await api.post("/announcements", postBody);
 
       // Add message immediately to local state for instant feedback
-      setMessages((prev) => [...prev, data]);
-      setTimeout(scrollToBottom, 100);
+      setMessages((prev) => sortMessagesNewestFirst([data, ...prev]));
+      requestAnimationFrame(scrollFeedToTop);
 
       // Real-time delivery is handled server-side on POST /announcements
       if (data.isTEABreak) {
@@ -376,7 +374,7 @@ const AnnouncementChannel = ({ onClose, embedded = false, onMessagesChange, onAd
         const updated = prev.map((m) =>
           String(m._id) === String(data._id) ? data : m
         );
-        return sortMessagesChronologically(updated);
+        return sortMessagesNewestFirst(updated);
       });
 
       setMenuOpen(null);
@@ -521,19 +519,7 @@ const AnnouncementChannel = ({ onClose, embedded = false, onMessagesChange, onAd
           </div>
         ) : (
           <>
-            {loadingMore && (
-              <div className="announcement-loading-more">
-                <div className="announcement-spinner"></div>
-                Loading older messages...
-              </div>
-            )}
-            {!loadingMore && !hasMore && messages.length > 0 && (
-              <div className="announcement-no-more">
-                ─── Beginning of messages ───
-              </div>
-            )}
             {messages.map((msg, index) => {
-            // Safety check for sender object
             if (!msg.sender) {
               console.warn('Message missing sender:', msg);
               return null;
@@ -542,14 +528,23 @@ const AnnouncementChannel = ({ onClose, embedded = false, onMessagesChange, onAd
             const isOwn = isCurrentUser(msg.sender._id);
             const prevMsg = index > 0 ? messages[index - 1] : null;
             const showDateDivider = !prevMsg || !isSameISTDay(msg.createdAt, prevMsg.createdAt);
-            const showAvatar = showDateDivider || index === 0 || messages[index - 1]?.sender?._id !== msg.sender._id;
-            const showName = showAvatar;
             const isEditing = editingId === msg._id;
+            const isPoll = msg.contentType === "poll";
+            const questionCount = msg.poll?.questions?.length || (msg.poll ? 1 : 0);
             
-            // Get sender name with fallback
             const senderName = msg.sender.firstName && msg.sender.lastName 
               ? `${msg.sender.firstName} ${msg.sender.lastName}`
               : msg.sender.fullName || 'Unknown User';
+
+            const kind = isPoll
+              ? (questionCount > 1 ? "Survey" : "Poll")
+              : msg.isTEABreak
+                ? (msg.teaBreakType === "lunch"
+                    ? "Lunch break"
+                    : msg.teaBreakType === "evening"
+                      ? "Evening tea"
+                      : "Morning tea")
+                : "Announcement";
             
             return (
               <Fragment key={msg._id}>
@@ -558,124 +553,126 @@ const AnnouncementChannel = ({ onClose, embedded = false, onMessagesChange, onAd
                   <span>{formatDateDivider(msg.createdAt)}</span>
                 </div>
               )}
-              <div 
-                className={`announcement-message-wrapper ${isOwn ? 'own-message' : 'other-message'}`}
+              <article
+                className={`announcement-card${isPoll ? " is-poll" : ""}${msg.isTEABreak ? " is-tea" : ""}${msg.pinned ? " is-pinned" : ""}`}
                 ref={(el) => {
                   if (el) messageRefs.current[msg._id] = el;
                 }}
                 id={`announcement-msg-${msg._id}`}
               >
-                {!isOwn && showAvatar && (
-                  <div className="announcement-message-avatar">
-                    <UserAvatar user={msg.sender} size="xs" />
+                <header className="announcement-card-head">
+                  <UserAvatar user={msg.sender} size="xs" />
+                  <div className="announcement-card-identity">
+                    <div className="announcement-card-name-row">
+                      <span className="announcement-card-name">{isOwn ? "You" : senderName}</span>
+                      {!isPoll && (
+                        <span className={`announcement-kind-badge kind-${msg.isTEABreak ? "tea" : "post"}`}>
+                          {kind}
+                        </span>
+                      )}
+                      {msg.pinned && <Pin size={12} className="pinned-icon" aria-label="Pinned" />}
+                    </div>
+                    <time className="announcement-card-time" dateTime={msg.createdAt}>
+                      {formatMessageTime(msg.createdAt)}
+                      {msg.updatedAt && msg.updatedAt !== msg.createdAt && (
+                        <span className="announcement-message-edited">edited</span>
+                      )}
+                    </time>
                   </div>
-                )}
-                {!isOwn && !showAvatar && <div className="announcement-message-avatar-spacer" />}
-                
-                <div className="announcement-message-group">
-                  {showName && (
-                    <div className={`announcement-sender-label ${isOwn ? 'own' : ''}`}>
-                      {isOwn ? 'You' : senderName}
-                      {msg.pinned && <Pin size={12} className="pinned-icon" />}
-                    </div>
-                  )}
-                  
-                  {isEditing ? (
-                    <div className="announcement-edit-container">
-                      <textarea
-                        className="announcement-edit-input"
-                        value={editText}
-                        onChange={(e) => setEditText(e.target.value)}
-                        maxLength={1000}
-                        autoFocus
-                      />
-                      <div className="announcement-edit-actions">
-                        <button onClick={() => handleSaveEdit(msg._id)} className="edit-save-btn">
-                          Save
-                        </button>
-                        <button onClick={handleCancelEdit} className="edit-cancel-btn">
-                          Cancel
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <>
-                      <div className="announcement-bubble-wrapper group">
-                        {msg.contentType === "poll" ? (
-                          <PollMessage
-                            msg={msg}
-                            isOwn={isOwn}
-                            onVoted={handlePollVoted}
-                          />
-                        ) : (
-                        <div className={`announcement-message-bubble ${isOwn ? 'own' : ''} ${msg.pinned ? 'pinned' : ''}`}>
-                          {msg.message}
-                        </div>
-                        )}
-                        {(canEditDelete(msg) || canPin() || (isAdminOrHr && onAdminViewReceipts)) && (
-                          <>
-                            <button 
-                              className="message-menu-btn"
-                              onClick={() => setMenuOpen(menuOpen === msg._id ? null : msg._id)}
-                              aria-label="Message options"
-                            >
-                              <MoreVertical size={16} strokeWidth={2} />
+                  {(canEditDelete(msg) || canPin() || (isAdminOrHr && onAdminViewReceipts)) && (
+                    <div className="announcement-card-tools">
+                      <button
+                        className="message-menu-btn"
+                        onClick={() => setMenuOpen(menuOpen === msg._id ? null : msg._id)}
+                        aria-label="Announcement options"
+                        aria-expanded={menuOpen === msg._id}
+                      >
+                        <MoreVertical size={16} strokeWidth={2} />
+                      </button>
+                      {menuOpen === msg._id && (
+                        <div className="message-menu">
+                          {isAdminOrHr && onAdminViewReceipts && (
+                            <button onClick={() => { onAdminViewReceipts(msg._id); setMenuOpen(null); }}>
+                              <Eye size={13} /> View read receipts
                             </button>
-                            
-                            {menuOpen === msg._id && (
-                              <div className="message-menu">
-                                {isAdminOrHr && onAdminViewReceipts && (
-                                  <button onClick={() => { onAdminViewReceipts(msg._id); setMenuOpen(null); }}>
-                                    <Eye size={13} /> View read receipts
-                                  </button>
-                                )}
-                                {isAdminOrHr && msg.contentType === "poll" && !msg.poll?.isClosed && (
-                                  <button onClick={() => handleClosePoll(msg._id)}>
-                                    <Lock size={13} /> Close poll
-                                  </button>
-                                )}
-                                {canEditDelete(msg) && msg.contentType !== "poll" && (
-                                  <>
-                                    <button onClick={() => handleEdit(msg)}>
-                                      <Edit2 size={13} /> Edit
-                                    </button>
-                                    <button onClick={() => handleDelete(msg._id)} className="delete-btn">
-                                      <Trash2 size={13} /> Delete
-                                    </button>
-                                  </>
-                                )}
-                                {canEditDelete(msg) && msg.contentType === "poll" && (
-                                  <button onClick={() => handleDelete(msg._id)} className="delete-btn">
-                                    <Trash2 size={13} /> Delete
-                                  </button>
-                                )}
-                                {canPin() && (
-                                  <button onClick={() => handlePin(msg)}>
-                                    {msg.pinned ? <PinOff size={13} /> : <Pin size={13} />}
-                                    {msg.pinned ? 'Unpin' : 'Pin'}
-                                  </button>
-                                )}
-                              </div>
-                            )}
-                          </>
-                        )}
-                      </div>
-                      <div className={`announcement-message-time ${isOwn ? 'own' : ''}`}>
-                        <span className="announcement-message-time-value">{formatMessageTime(msg.createdAt)}</span>
-                        {msg.updatedAt && msg.updatedAt !== msg.createdAt && (
-                          <span className="announcement-message-edited">edited</span>
-                        )}
-                      </div>
-                    </>
+                          )}
+                          {isAdminOrHr && isPoll && !msg.poll?.isClosed && (
+                            <button onClick={() => handleClosePoll(msg._id)}>
+                              <Lock size={13} /> Close poll
+                            </button>
+                          )}
+                          {canEditDelete(msg) && !isPoll && (
+                            <>
+                              <button onClick={() => handleEdit(msg)}>
+                                <Edit2 size={13} /> Edit
+                              </button>
+                              <button onClick={() => handleDelete(msg._id)} className="delete-btn">
+                                <Trash2 size={13} /> Delete
+                              </button>
+                            </>
+                          )}
+                          {canEditDelete(msg) && isPoll && (
+                            <button onClick={() => handleDelete(msg._id)} className="delete-btn">
+                              <Trash2 size={13} /> Delete
+                            </button>
+                          )}
+                          {canPin() && (
+                            <button onClick={() => handlePin(msg)}>
+                              {msg.pinned ? <PinOff size={13} /> : <Pin size={13} />}
+                              {msg.pinned ? "Unpin" : "Pin"}
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   )}
-                </div>
-              </div>
+                </header>
+
+                {isEditing ? (
+                  <div className="announcement-edit-container">
+                    <textarea
+                      className="announcement-edit-input"
+                      value={editText}
+                      onChange={(e) => setEditText(e.target.value)}
+                      maxLength={1000}
+                      autoFocus
+                    />
+                    <div className="announcement-edit-actions">
+                      <button onClick={() => handleSaveEdit(msg._id)} className="edit-save-btn">
+                        Save
+                      </button>
+                      <button onClick={handleCancelEdit} className="edit-cancel-btn">
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                ) : isPoll ? (
+                  <PollMessage msg={msg} isOwn={isOwn} onVoted={handlePollVoted} />
+                ) : (
+                  <p className="announcement-card-body">{msg.message}</p>
+                )}
+              </article>
               </Fragment>
             );
           })}
+            {loadingMore && (
+              <div className="announcement-loading-more">
+                <div className="announcement-spinner"></div>
+                Loading earlier announcements…
+              </div>
+            )}
+            {!loadingMore && hasMore && (
+              <button type="button" className="announcement-load-earlier" onClick={loadMoreMessages}>
+                Load earlier announcements
+              </button>
+            )}
+            {!loadingMore && !hasMore && messages.length > 0 && (
+              <div className="announcement-no-more">
+                Beginning of announcements
+              </div>
+            )}
           </>
         )}
-        <div ref={messagesEndRef} />
       </div>
 
       {isAdminOrHr && activeTeaBreak && (
@@ -769,7 +766,7 @@ const AnnouncementChannel = ({ onClose, embedded = false, onMessagesChange, onAd
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={handleKeyPress}
-          placeholder="Write a message..."
+          placeholder="Post an announcement…"
           maxLength={1000}
           disabled={sending}
         />

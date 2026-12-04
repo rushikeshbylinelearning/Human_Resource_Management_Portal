@@ -18,7 +18,10 @@
     "init:leave-system:full": "node scripts/initialize-leave-accrual-system.js --run-accrual --live",
     "setup:public-form": "node scripts/create-public-form-indexes.js",
     "test:public-form": "node scripts/test-public-form-system.js",
-    "test:image-upload": "node scripts/test-image-upload.js"
+    "test:image-upload": "node scripts/test-image-upload.js",
+    "rbac:seed": "node scripts/seedRbacRoles.js",
+    "rbac:seed:dry-run": "node scripts/seedRbacRoles.js --dry-run",
+    "test:rbac": "jest rbac/__tests__ services/__tests__/AuthorizationService.test.js utils/__tests__/phase0AdminGates.test.js utils/__tests__/roleAssignmentGuard.test.js utils/__tests__/featurePermissionGate.test.js utils/__tests__/medicalCertificateAccess.test.js --testPathIgnorePatterns=node_modules"
   },
   "keywords": [],
   "author": "",

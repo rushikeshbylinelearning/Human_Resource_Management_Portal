@@ -26,6 +26,8 @@ import {
 import api from '../api/axios';
 import '../styles/ManageSectionPage.css';
 import PageHeroHeader from '../components/PageHeroHeader';
+import { useAuthz } from '../hooks/useAuthz';
+import RolesPermissionsModal from '../components/RolesPermissionsModal';
 
 import { SkeletonBox } from '../components/SkeletonLoaders';
 const SECTION_CARD_BASE = {
@@ -69,6 +71,8 @@ const isAdminAccount = (user) => normalizeRole(user?.role) === 'Admin';
 const filterManageableUsers = (list) => (Array.isArray(list) ? list.filter((u) => !isAdminAccount(u)) : []);
 
 const ManageSectionPage = () => {
+  const { can } = useAuthz();
+  const [rolesModalOpen, setRolesModalOpen] = useState(false);
   const [users, setUsers] = useState([]);
   const [originalUsers, setOriginalUsers] = useState([]); // Store original data for comparison
   const [loading, setLoading] = useState(true);
@@ -1861,9 +1865,31 @@ const privilegeOptions = useMemo(() => {
       <PageHeroHeader
         eyebrow="Access Controls"
         title="Manage Section"
-        description="Configure feature access, bulk update permissions, and maintain compliance-ready user roles."
+        description="Operational feature toggles (breaks, live board, analytics flags). Open Roles & permissions for catalogue role bags."
         actionArea={
           <Stack direction="row" spacing={1.5} flexWrap="wrap" alignItems="flex-start">
+            {can('roles.view') && (
+              <Button
+                variant="outlined"
+                startIcon={<SecurityIcon />}
+                onClick={() => setRolesModalOpen(true)}
+                sx={{
+                  textTransform: 'none',
+                  fontWeight: 600,
+                  borderRadius: '12px',
+                  height: 44,
+                  borderColor: '#E5E7EB',
+                  color: '#374151',
+                  '&:hover': {
+                    borderColor: '#EF4444',
+                    color: '#EF4444',
+                    backgroundColor: '#FEF2F2',
+                  },
+                }}
+              >
+                Roles & permissions
+              </Button>
+            )}
             <IconButton
               onClick={(e) => setMenuAnchor(e.currentTarget)}
               sx={{
@@ -2340,6 +2366,11 @@ const privilegeOptions = useMemo(() => {
         ))}
       </div>
 
+
+      <RolesPermissionsModal
+        open={rolesModalOpen}
+        onClose={() => setRolesModalOpen(false)}
+      />
 
       {/* User Management Modal */}
       <Dialog 

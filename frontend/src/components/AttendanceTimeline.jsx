@@ -80,7 +80,7 @@ const AttendanceTimeline = ({ logs, currentDate, onDayClick, saturdayPolicy = 'A
     const summaryStats = useMemo(() => {
         const stats = { present: 0 };
         weekDays.forEach(day => {
-            if (day.log && day.log.attendanceStatus && ['On-time', 'Late', 'Half-day'].includes(day.log.attendanceStatus)) {
+            if (day.status === 'Present' || day.status === 'On-time' || day.status === 'Late') {
                 stats.present++;
             }
         });

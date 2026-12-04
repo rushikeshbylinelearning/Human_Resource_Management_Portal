@@ -1,203 +1,50 @@
 // backend/services/cronService.js
 const mongoose = require('mongoose');
-const User = require('../models/User');
 const Setting = require('../models/Setting');
-const LeaveRequest = require('../models/LeaveRequest'); // <-- NEW
-const { sendEmail } = require('./mailService');
 const { checkAndSendWeeklyLateWarnings } = require('./analyticsEmailService');
-// REMOVED: Legacy probation tracking service import
-// Reason: All probation calculations now use /api/analytics/probation-tracker endpoint
+// Probation and internship reminders use employmentLifecycleService.
 const { checkAndAutoLogout } = require('./autoLogoutService');
-const { getISTNow, startOfISTDay, parseISTDate, getISTDateString, getISTDateParts } = require('../utils/istTime');
+const { getISTNow, getISTDateString, getISTDateParts } = require('../utils/istTime');
 const { executeLeaveAccrual } = require('../cron/leaveAccrualCron');
 const { runOnboardingReminders } = require('../cron/onboardingReminderCron');
 // NOTE: Employee document probation-end auto-assignment has been removed.
 // Documents are only created by explicit admin action via the Assign Document flow.
 const { sendMorningAttendanceReport, sendAfternoonAttendanceReport } = require('./teamsAttendanceNotificationService');
-
-// --- CONFIGURATION (from .env) ---
-const PROBATION_PERIOD_DAYS = parseInt(process.env.PROBATION_PERIOD_DAYS, 10) || 90;
-// const INTERN_PERIOD_DAYS = parseInt(process.env.INTERN_PERIOD_DAYS, 10) || 180; // No longer needed
-const REMINDER_WINDOW_DAYS = 7;
+const lifecycle = require('./employmentLifecycleService');
 
 /**
  * A daily job to check for employees whose probation or internship is ending soon.
  */
 const checkProbationAndInternshipEndings = async () => {
-    // Check if database is connected before running queries
     if (mongoose.connection.readyState !== 1) return;
-
     try {
-        // First try to get hiring-specific email setting
-        let recipients = null;
-        
-        const hiringEmailSetting = await Setting.findOne({ key: 'hiringNotificationEmails' });
-        if (hiringEmailSetting && Array.isArray(hiringEmailSetting.value) && hiringEmailSetting.value.length > 0) {
-            recipients = hiringEmailSetting.value.join(',');
-        } else {
-            // Fallback to general HR emails if hiring emails not configured
-            const hrEmailSetting = await Setting.findOne({ key: 'hrNotificationEmails' });
-            if (hrEmailSetting && Array.isArray(hrEmailSetting.value) && hrEmailSetting.value.length > 0) {
-                recipients = hrEmailSetting.value.join(',');
-            }
-        }
-
-        if (!recipients) {
-            console.log('[CRON] No hiring/HR email recipients configured. Skipping reminder emails.');
-            return;
-        }
-
-        const today = startOfISTDay();
-
-        const targetUsers = await User.find({
-            isActive: true,
-            employmentStatus: { $in: ['Probation', 'Intern'] }
-        }).lean();
-
-        for (const user of targetUsers) {
-            const joiningDate = new Date(user.joiningDate);
-            let endDate;
-            let periodType = user.employmentStatus;
-
-            if (user.employmentStatus === 'Probation') {
-                // COMPANY POLICY: Probation is 6 calendar months from joining date, extended by approved leaves AND absences
-                // Use IST utilities for all date calculations
-                const probationStartDate = startOfISTDay(joiningDate);
-                const probationStartDateStr = getISTDateString(probationStartDate);
-                
-                // Base end date: 6 calendar months from joining
-                const baseEndDate = new Date(probationStartDate);
-                baseEndDate.setMonth(baseEndDate.getMonth() + 6);
-                
-                // Calculate leave extensions (only approved leaves after joining date)
-                const probationStartIST = parseISTDate(probationStartDateStr);
-                const approvedLeaves = await LeaveRequest.find({
-                    employee: user._id,
-                    status: 'Approved',
-                    leaveDates: {
-                        $elemMatch: {
-                            $gte: probationStartIST
-                        }
-                    }
-                }).lean();
-                
-                let leaveExtensionDays = 0;
-                const leaveDatesSet = new Set(); // Track leave dates to exclude from absent calculation
-                
-                approvedLeaves.forEach(leave => {
-                    leave.leaveDates.forEach(leaveDate => {
-                        const leaveDateStr = getISTDateString(leaveDate);
-                        if (leaveDateStr >= probationStartDateStr) {
-                            leaveDatesSet.add(leaveDateStr);
-                            if (leave.leaveType === 'Full Day') {
-                                leaveExtensionDays += 1;
-                            } else if (leave.leaveType === 'Half Day - First Half' || leave.leaveType === 'Half Day - Second Half') {
-                                leaveExtensionDays += 0.5;
-                            }
-                        }
-                    });
-                });
-                
-                // Calculate absence extensions (NEW - REQUIRED)
-                const AttendanceLog = require('../models/AttendanceLog');
-                const attendanceLogs = await AttendanceLog.find({
-                    user: user._id,
-                    attendanceDate: { $gte: probationStartDateStr }
-                }).lean();
-                
-                let absentExtensionDays = 0;
-                const absentDatesSet = new Set();
-                
-                attendanceLogs.forEach(log => {
-                    const logDateStr = log.attendanceDate;
-                    
-                    // Skip if this date is covered by an approved leave
-                    if (leaveDatesSet.has(logDateStr)) {
-                        return;
-                    }
-                    
-                    // Skip if already counted
-                    if (absentDatesSet.has(logDateStr)) {
-                        return;
-                    }
-                    
-                    // Determine if absent (full or half day)
-                    const status = log.attendanceStatus;
-                    const hasClockIn = !!log.clockInTime;
-                    const isHalfDayFlag = log.isHalfDay || false;
-                    
-                    // Full-day absent: No clock-in time OR status is 'Absent'
-                    if (!hasClockIn || status === 'Absent') {
-                        absentDatesSet.add(logDateStr);
-                        absentExtensionDays += 1;
-                    }
-                    // Half-day absent: isHalfDay flag OR status is 'Half-day' (but no clock-in)
-                    else if (isHalfDayFlag || status === 'Half-day') {
-                        absentDatesSet.add(logDateStr);
-                        absentExtensionDays += 0.5;
-                    }
-                });
-                
-                // Final end date: base + leave extensions + absent extensions (calendar days)
-                endDate = new Date(baseEndDate);
-                const totalExtensionDays = leaveExtensionDays + absentExtensionDays;
-                endDate.setDate(baseEndDate.getDate() + Math.ceil(totalExtensionDays));
-            } else if (user.employmentStatus === 'Intern' && user.internshipDurationMonths > 0) {
-                // --- START: Internship Extension Logic ---
-                // 1. Calculate base end date
-                const baseEndDate = new Date(joiningDate.getTime());
-                baseEndDate.setMonth(baseEndDate.getMonth() + user.internshipDurationMonths);
-
-                // 2. Find all approved Planned or Sick leaves for this intern
-                const approvedLeaves = await LeaveRequest.find({
-                    employee: user._id,
-                    status: 'Approved',
-                    requestType: { $in: ['Planned', 'Sick'] }
-                }).lean();
-
-                // 3. Calculate total leave days to extend the internship
-                let totalLeaveDays = 0;
-                approvedLeaves.forEach(leave => {
-                    const duration = leave.leaveDates.length * (leave.leaveType === 'Full Day' ? 1 : 0.5);
-                    totalLeaveDays += duration;
-                });
-                
-                // 4. Calculate the actual, extended end date
-                endDate = new Date(baseEndDate.getTime());
-                endDate.setDate(baseEndDate.getDate() + Math.ceil(totalLeaveDays)); // Use ceil to be safe
-                // --- END: Internship Extension Logic ---
-            }
-
-            if (!endDate) continue; // Skip if no valid end date could be calculated
-            
-            const daysUntilEnd = Math.ceil((endDate.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
-
-            if (daysUntilEnd > 0 && daysUntilEnd <= REMINDER_WINDOW_DAYS) {
-                console.log(`[CRON] Sending reminder for ${user.fullName} whose ${periodType} period ends on ${endDate.toLocaleDateString()}`);
-
-                const subject = `Reminder: ${user.fullName}'s ${periodType} Period Ending Soon`;
-                const html = `
-                    <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
-                        <h2 style="color: #D32F2F;">Automated Reminder</h2>
-                        <p>This is a notification that the <strong>${periodType}</strong> period for the following employee is scheduled to end soon:</p>
-                        <ul>
-                            <li><strong>Employee Name:</strong> ${user.fullName}</li>
-                            <li><strong>Employee Code:</strong> ${user.employeeCode}</li>
-                            <li><strong>Calculated End Date:</strong> ${endDate.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })}</li>
-                        </ul>
-                        <p>Please take the necessary action (e.g., confirmation, extension, etc.) in the admin panel.</p>
-                        <p style="font-size: 0.9em; color: #777;">This is an automated message from the Attendance Management System.</p>
-                    </div>
-                `;
-                
-                sendEmail({ to: recipients, subject, html, isHREmail: true }).catch(err => {
-                    console.error(`[CRON] Failed to send reminder email for ${user.fullName}:`, err);
-                });
-            }
-        }
+        await lifecycle.processLifecycleReminders();
     } catch (error) {
-        console.error('[CRON] Error during daily check:', error);
+        console.error('[CRON] Error during lifecycle reminders:', error);
     }
+};
+
+const scheduleLifecycleReminders = () => {
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    const arm = async () => {
+        let delay = 0;
+        try {
+            const settings = await lifecycle.getSettings();
+            delay = lifecycle.millisecondsUntilDelivery(settings.frequency?.deliveryTime);
+        } catch (error) {
+            delay = lifecycle.millisecondsUntilDelivery('09:00');
+        }
+        if (delay >= 60 * 1000) {
+            checkProbationAndInternshipEndings();
+        } else {
+            delay = DAY_MS;
+        }
+        setTimeout(() => {
+            checkProbationAndInternshipEndings();
+            setInterval(checkProbationAndInternshipEndings, DAY_MS);
+        }, delay);
+    };
+    arm().catch((error) => console.error('[CRON] Failed to schedule lifecycle reminders:', error));
 };
 
 /**
@@ -306,8 +153,7 @@ const startHalfDayConversionJob = () => {
  */
 const startScheduledJobs = () => {
     // Daily jobs
-    checkProbationAndInternshipEndings();
-    setInterval(checkProbationAndInternshipEndings, 24 * 60 * 60 * 1000);
+    scheduleLifecycleReminders();
     
     // Weekly jobs (every Monday at 9 AM)
     checkWeeklyLateWarnings();

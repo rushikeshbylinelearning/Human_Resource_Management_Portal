@@ -2860,7 +2860,7 @@ const matchesTabSearchQuery = (query, ...fields) => {
     return fields.some((field) => String(field ?? '').toLowerCase().includes(q));
 };
 
-const RequestRow = memo(({ request, index, onEdit, onDelete, onStatusChange, onViewDetails, onReturnForCorrection, onSplitLopDays }) => {
+const RequestRow = memo(({ request, index, onEdit, onDelete, onStatusChange, onViewDetails, onReturnForCorrection, onSplitLopDays, canEditContent = true, canDelete = true }) => {
     const statusColors = { Pending: 'warning', Approved: 'success', Rejected: 'error', Returned: 'info' };
     const workingDayCount = getWorkingLeaveDateKeys(request.leaveDates).length;
     const showLopSplit = request.requestType === 'Loss of Pay' && workingDayCount >= 2
@@ -2927,7 +2927,9 @@ const RequestRow = memo(({ request, index, onEdit, onDelete, onStatusChange, onV
             <TableCell data-label="Actions" align="center" onClick={(e) => e.stopPropagation()}>
                 <div className="actions-cell">
                     <Tooltip title="View Details"><IconButton size="small" onClick={() => onViewDetails(request)}><InfoOutlinedIcon fontSize="small" /></IconButton></Tooltip>
+                    {canEditContent && (
                     <Tooltip title="Edit"><IconButton size="small" onClick={() => onEdit(request)}><EditOutlinedIcon fontSize="small" /></IconButton></Tooltip>
+                    )}
                     {request.status === 'Pending' && (
                         <>
                             <Tooltip title="Approve">
@@ -2970,7 +2972,9 @@ const RequestRow = memo(({ request, index, onEdit, onDelete, onStatusChange, onV
                             )}
                         </>
                     )}
+                    {canDelete && (
                     <Tooltip title="Delete"><IconButton size="small" onClick={() => onDelete(request)}><DeleteOutlineIcon fontSize="small" /></IconButton></Tooltip>
+                    )}
                 </div>
             </TableCell>
         </TableRow>
@@ -2981,6 +2985,12 @@ const AdminLeavesPage = () => {
     // Auth context
     const { user } = useAuth();
     const navigate = useNavigate();
+    const canEditLeaveContent = Array.isArray(user?.permissions)
+        ? user.permissions.includes('leave.application.edit')
+        : (user?.role === 'Admin');
+    const canDeleteLeave = Array.isArray(user?.permissions)
+        ? user.permissions.includes('leave.delete')
+        : (user?.role === 'Admin');
     
     const [requests, setRequests] = useState([]);
     const [employees, setEmployees] = useState([]);
@@ -3843,6 +3853,8 @@ const AdminLeavesPage = () => {
                                             onViewDetails={handleViewDetails}
                                             onReturnForCorrection={handleReturnForCorrection}
                                             onSplitLopDays={handleSplitLopDays}
+                                            canEditContent={canEditLeaveContent}
+                                            canDelete={canDeleteLeave}
                                         />
                                     ))}
                                 </TableBody>

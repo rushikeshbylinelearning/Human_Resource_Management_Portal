@@ -2,6 +2,8 @@ const express = require('express');
 const router = express.Router();
 const leaveYearController = require('../controllers/leaveYearController');
 const authenticateToken = require('../middleware/authenticateToken');
+const { requireFinePermission } = require('../middleware/requireFinePermission');
+const requireLeaveYearsManage = requireFinePermission('leave.years.manage');
 
 // Middleware to check if user is admin or HR
 const isAdminOrHr = (req, res, next) => {
@@ -18,6 +20,7 @@ const isAdminOrHr = (req, res, next) => {
 // All routes require authentication and admin/HR role
 router.use(authenticateToken);
 router.use(isAdminOrHr);
+router.use(requireLeaveYearsManage);
 
 // GET /api/admin/leave-years - List all leave years
 router.get('/', leaveYearController.getAllLeaveYears);

@@ -4,6 +4,8 @@ const express = require('express');
 const router = express.Router();
 const mongoose = require('mongoose');
 const authenticateToken = require('../middleware/authenticateToken');
+const { requireFinePermission } = require('../middleware/requireFinePermission');
+const requireReportsView = requireFinePermission('reports.view');
 const User = require('../models/User');
 const AttendanceLog = require('../models/AttendanceLog');
 const LeaveRequest = require('../models/LeaveRequest');
@@ -51,7 +53,7 @@ function isWeekend(date) {
 // @route   POST /api/admin/reports/attendance
 // @desc    Generate an attendance and break report
 // @access  Private (Admin/HR)
-router.post('/attendance', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.post('/attendance', [authenticateToken, isAdminOrHr, requireReportsView], async (req, res) => {
     const { startDate, endDate, employeeIds } = req.body;
     if (!startDate || !endDate || !employeeIds || employeeIds.length === 0) {
         return res.status(400).json({ error: 'Start date, end date, and at least one employee are required.' });
@@ -311,7 +313,7 @@ router.post('/attendance', [authenticateToken, isAdminOrHr], async (req, res) =>
 
 // @route   POST /api/admin/reports/leaves
 // @desc    Leave requests (by submission date) plus absent days (by attendance date)
-router.post('/leaves', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.post('/leaves', [authenticateToken, isAdminOrHr, requireReportsView], async (req, res) => {
     const { startDate, endDate, employeeIds, status } = req.body;
     if (!startDate || !endDate || !employeeIds || employeeIds.length === 0) {
         return res.status(400).json({ error: 'Start date, end date, and at least one employee are required.' });
@@ -400,7 +402,7 @@ router.post('/leaves', [authenticateToken, isAdminOrHr], async (req, res) => {
 // @route   POST /api/admin/reports/notes
 // @desc    Generate an attendance notes report
 // @access  Private (Admin/HR)
-router.post('/notes', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.post('/notes', [authenticateToken, isAdminOrHr, requireReportsView], async (req, res) => {
     const { startDate, endDate, employeeIds } = req.body;
     if (!startDate || !endDate || !employeeIds || employeeIds.length === 0) {
         return res.status(400).json({ error: 'Start date, end date, and at least one employee are required.' });

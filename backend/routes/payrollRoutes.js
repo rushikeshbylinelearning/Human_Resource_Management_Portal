@@ -3,6 +3,9 @@
 const express = require('express');
 const router = express.Router();
 const authenticateToken = require('../middleware/authenticateToken');
+const { requireFinePermission } = require('../middleware/requireFinePermission');
+
+const requirePayrollPlaceholderAccess = requireFinePermission('payroll.placeholder.access');
 
 /**
  * Payroll Routes - Placeholder Implementation
@@ -24,7 +27,7 @@ const checkAdminOrHR = (req, res, next) => {
  * GET /api/payroll/settings
  * Get payroll configuration settings
  */
-router.get('/settings', authenticateToken, checkAdminOrHR, async (req, res) => {
+router.get('/settings', authenticateToken, checkAdminOrHR, requirePayrollPlaceholderAccess, async (req, res) => {
     try {
         // Placeholder response - In production, fetch from database
         const settings = {
@@ -58,7 +61,7 @@ router.get('/settings', authenticateToken, checkAdminOrHR, async (req, res) => {
  * POST /api/payroll/settings
  * Update payroll configuration settings
  */
-router.post('/settings', authenticateToken, checkAdminOrHR, async (req, res) => {
+router.post('/settings', authenticateToken, checkAdminOrHR, requirePayrollPlaceholderAccess, async (req, res) => {
     try {
         const {
             basicPercentage,
@@ -105,7 +108,7 @@ router.post('/settings', authenticateToken, checkAdminOrHR, async (req, res) => 
  * GET /api/payroll/employees
  * Get all employees with their payroll information
  */
-router.get('/employees', authenticateToken, checkAdminOrHR, async (req, res) => {
+router.get('/employees', authenticateToken, checkAdminOrHR, requirePayrollPlaceholderAccess, async (req, res) => {
     try {
         // Placeholder - In production, fetch from database with proper joins
         const employees = [
@@ -165,7 +168,7 @@ router.get('/employees', authenticateToken, checkAdminOrHR, async (req, res) => 
  * GET /api/payroll/employees/:id
  * Get specific employee payroll information
  */
-router.get('/employees/:id', authenticateToken, checkAdminOrHR, async (req, res) => {
+router.get('/employees/:id', authenticateToken, checkAdminOrHR, requirePayrollPlaceholderAccess, async (req, res) => {
     try {
         const { id } = req.params;
 
@@ -206,7 +209,7 @@ router.get('/employees/:id', authenticateToken, checkAdminOrHR, async (req, res)
  * POST /api/payroll/employees
  * Add or update employee payroll information
  */
-router.post('/employees', authenticateToken, checkAdminOrHR, async (req, res) => {
+router.post('/employees', authenticateToken, checkAdminOrHR, requirePayrollPlaceholderAccess, async (req, res) => {
     try {
         const employeeData = req.body;
 
@@ -236,7 +239,7 @@ router.post('/employees', authenticateToken, checkAdminOrHR, async (req, res) =>
  * PUT /api/payroll/employees/:id
  * Update specific employee payroll information
  */
-router.put('/employees/:id', authenticateToken, checkAdminOrHR, async (req, res) => {
+router.put('/employees/:id', authenticateToken, checkAdminOrHR, requirePayrollPlaceholderAccess, async (req, res) => {
     try {
         const { id } = req.params;
         const employeeData = req.body;
@@ -267,7 +270,7 @@ router.put('/employees/:id', authenticateToken, checkAdminOrHR, async (req, res)
  * DELETE /api/payroll/employees/:id
  * Delete employee payroll information
  */
-router.delete('/employees/:id', authenticateToken, checkAdminOrHR, async (req, res) => {
+router.delete('/employees/:id', authenticateToken, checkAdminOrHR, requirePayrollPlaceholderAccess, async (req, res) => {
     try {
         const { id } = req.params;
 
@@ -290,7 +293,7 @@ router.delete('/employees/:id', authenticateToken, checkAdminOrHR, async (req, r
  * POST /api/payroll/generate
  * Generate payroll for a specific month
  */
-router.post('/generate', authenticateToken, checkAdminOrHR, async (req, res) => {
+router.post('/generate', authenticateToken, checkAdminOrHR, requirePayrollPlaceholderAccess, async (req, res) => {
     try {
         const { month, year, employeeIds } = req.body;
 
@@ -323,7 +326,7 @@ router.post('/generate', authenticateToken, checkAdminOrHR, async (req, res) => 
  * POST /api/payroll/approve/:id
  * Approve a payroll
  */
-router.post('/approve/:id', authenticateToken, checkAdminOrHR, async (req, res) => {
+router.post('/approve/:id', authenticateToken, checkAdminOrHR, requirePayrollPlaceholderAccess, async (req, res) => {
     try {
         const { id } = req.params;
 
@@ -351,7 +354,7 @@ router.post('/approve/:id', authenticateToken, checkAdminOrHR, async (req, res) 
  * GET /api/payroll/statistics
  * Get payroll statistics and analytics
  */
-router.get('/statistics', authenticateToken, checkAdminOrHR, async (req, res) => {
+router.get('/statistics', authenticateToken, checkAdminOrHR, requirePayrollPlaceholderAccess, async (req, res) => {
     try {
         // Placeholder - In production, calculate from database
         const statistics = {
@@ -389,7 +392,7 @@ router.get('/statistics', authenticateToken, checkAdminOrHR, async (req, res) =>
  * POST /api/payroll/calculate
  * Calculate salary for given parameters
  */
-router.post('/calculate', authenticateToken, checkAdminOrHR, async (req, res) => {
+router.post('/calculate', authenticateToken, checkAdminOrHR, requirePayrollPlaceholderAccess, async (req, res) => {
     try {
         const { 
             ctc, 

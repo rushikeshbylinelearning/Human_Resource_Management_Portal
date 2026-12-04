@@ -18,6 +18,8 @@ import GroupsIcon from '@mui/icons-material/Groups';
 import Inventory2Icon from '@mui/icons-material/Inventory2';
 import { useAuth } from '../context/AuthContext';
 import { usePermissions } from '../hooks/usePermissions';
+import { useAuthz } from '../hooks/useAuthz';
+import { roleAllowedInList } from '../utils/roleUtils';
 import './Sidebar.css';
 
 const Logo = () => (
@@ -28,27 +30,64 @@ const Sidebar = ({ onNotificationClick, isMobileOpen = false, onClose = () => {}
     const { user } = useAuth();
     const { unreadCount } = useNewNotifications();
     const { canAccess } = usePermissions();
+    const { can, canAny, permissions: finePermissions } = useAuthz();
     const navigate = useNavigate();
     const [isPending, startTransition] = useTransition();
+    const rbacSeeded = finePermissions.length > 0;
+    const canOthersSummary = rbacSeeded
+        ? can('attendance.summary.others.view')
+        : ['Admin', 'HR'].includes(user?.role);
 
     const menuItems = [
         { text: 'Home', icon: <DashboardIcon />, path: '/dashboard', roles: ['Employee', 'Intern', 'HR', 'Admin', 'Operations'] },
         {
             text: 'Summary',
             icon: <AssessmentIcon />,
-            path: (user && ['Admin', 'HR'].includes(user.role)) ? '/admin/attendance-summary' : '/attendance-summary',
+            path: canOthersSummary ? '/admin/attendance-summary' : '/attendance-summary',
             roles: ['Employee', 'Intern', 'HR', 'Admin', 'Operations'],
             tourId: 'sidebar-attendance',
         },
-        { text: 'Employees', icon: <PeopleIcon />, path: '/employees', roles: ['HR', 'Admin'] },
-        { text: 'Scheduling', icon: <TimelapseIcon />, path: '/scheduling-management', roles: ['Admin'] },
-        { text: 'Policies & CIF', icon: <PolicyIcon />, path: '/admin/policies', roles: ['Admin'] },
-        { text: 'Manage Section', icon: <AdminPanelSettingsIcon />, path: '/manage-section', roles: ['Admin'] },
-        { text: 'Probation', icon: <AssessmentIcon />, path: '/probation', roles: ['Admin', 'HR'] },
+        {
+            text: 'Employees',
+            icon: <PeopleIcon />,
+            path: '/employees',
+            roles: ['HR', 'Admin'],
+            permissionCheck: () => (rbacSeeded ? can('employee.view') : true),
+        },
+        {
+            text: 'Scheduling',
+            icon: <TimelapseIcon />,
+            path: '/scheduling-management',
+            roles: ['Admin'],
+            permissionCheck: () => (rbacSeeded ? canAny(['shifts.view', 'locations.view', 'holidays.manage']) : true),
+        },
+        {
+            text: 'Policies & CIF',
+            icon: <PolicyIcon />,
+            path: '/admin/policies',
+            roles: ['Admin'],
+            permissionCheck: () => (rbacSeeded ? canAny(['policies.view', 'cif.view']) : true),
+        },
+        {
+            text: 'Manage Section',
+            icon: <AdminPanelSettingsIcon />,
+            path: '/manage-section',
+            roles: ['Admin'],
+            permissionCheck: () => (rbacSeeded ? canAny(['users.permissions.override', 'roles.permissions.manage', 'roles.view']) : true),
+        },
+        {
+            text: 'Probation',
+            icon: <AssessmentIcon />,
+            path: '/probation',
+            roles: ['Admin', 'HR'],
+            permissionCheck: () => (rbacSeeded ? can('probation.view') : true),
+        },
         {
             text: 'Leaves',
             icon: <EventNoteIcon />,
-            path: (user && ['Admin', 'HR'].includes(user.role)) ? '/admin/leaves' : '/leaves',
+            path: (rbacSeeded ? can('leave.org.view') : ['Admin', 'HR'].includes(user?.role))
+                ? '/admin/leaves'
+                : '/leaves',
             roles: ['Employee', 'Intern', 'HR', 'Admin'],
             permissionCheck: () => canAccess.leaves(),
             tourId: 'sidebar-leaves',
@@ -57,27 +96,28 @@ const Sidebar = ({ onNotificationClick, isMobileOpen = false, onClose = () => {}
             text: 'Requests',
             icon: <Inventory2Icon />,
             path: '/requests',
-            roles: ['Employee', 'Intern', 'HR', 'Manager'],
+            roles: ['Employee', 'Intern', 'HR'],
         },
         {
             text: 'Reports',
             icon: <AdminPanelSettingsIcon />,
             path: '/reports',
             roles: ['Admin', 'HR'],
-            permissionCheck: () => canAccess.viewReports(),
+            permissionCheck: () => (rbacSeeded ? can('reports.view') : canAccess.viewReports()),
             tourId: 'sidebar-reports',
         },
         {
             text: 'Analytics',
             icon: <BarChartIcon />,
             path: '/analytics/attendance',
-            roles: ['Admin', 'HR']
+            roles: ['Admin', 'HR'],
+            permissionCheck: () => (rbacSeeded ? can('analytics.view') : true),
         },
         {
             text: 'Operational Dashboard',
             icon: <AssessmentIcon />,
             path: '/operational-dashboard',
-            roles: ['Employee', 'Intern', 'HR', 'Admin', 'Manager', 'Operations'],
+            roles: ['Employee', 'Intern', 'HR', 'Admin', 'Operations'],
             permissionCheck: () => canAccess.operationalDashboard(),
             tooltip: 'HR Queries, IT Tickets, Activity Logs',
         },
@@ -86,7 +126,7 @@ const Sidebar = ({ onNotificationClick, isMobileOpen = false, onClose = () => {}
             tooltip: 'Live Attendance',
             icon: <GroupsIcon />,
             path: '/live-attendance',
-            roles: ['Employee', 'Intern'],
+            roles: ['Employee', 'Intern', 'HR', 'Admin'],
             permissionCheck: () => canAccess.viewLiveAttendance(),
         },
     ];
@@ -94,7 +134,7 @@ const Sidebar = ({ onNotificationClick, isMobileOpen = false, onClose = () => {}
     const notificationItem = {
         text: 'Notifications',
         icon: <NotificationsIcon />,
-        roles: ['Employee', 'Intern', 'HR', 'Admin', 'Manager']
+        roles: ['Employee', 'Intern', 'HR', 'Admin', 'Operations']
     };
 
     if (!user) {
@@ -109,7 +149,7 @@ const Sidebar = ({ onNotificationClick, isMobileOpen = false, onClose = () => {}
 
             <nav className="sidebar-nav">
                 {menuItems.filter(item => {
-                    if (!item.roles.includes(user.role)) return false;
+                    if (!roleAllowedInList(item.roles, user.role)) return false;
                     if (item.permissionCheck && !item.permissionCheck()) return false;
                     return true;
                 }).map((item) => (
@@ -136,7 +176,7 @@ const Sidebar = ({ onNotificationClick, isMobileOpen = false, onClose = () => {}
                 ))}
             </nav>
 
-            {notificationItem.roles.includes(user.role) && (
+            {roleAllowedInList(notificationItem.roles, user.role) && (
                 <div className="sidebar-footer">
                      <div
                         className="sidebar-link"

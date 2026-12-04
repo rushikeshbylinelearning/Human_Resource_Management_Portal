@@ -51,10 +51,9 @@ const createAuditLog = async (cifId, actionType, performedBy, oldValue = null, n
   }
 };
 
-// Check if CIF can be edited
+// Check if CIF can be edited (Phase 5: no phantom super_admin — closed stays locked)
 const canEditCIF = (cif, userRole) => {
-  // Cannot edit closed cases (except super_admin)
-  if (cif.status === 'closed' && userRole !== 'super_admin') {
+  if (cif.status === 'closed') {
     return { allowed: false, reason: 'Cannot edit closed cases' };
   }
 
@@ -71,15 +70,14 @@ const canEditCIF = (cif, userRole) => {
   return { allowed: true };
 };
 
-// Check if CIF can be deleted
+// Check if CIF can be deleted (Admin only at role layer; route also requires cif.manage)
 const canDeleteCIF = (cif, userRole) => {
   // Cannot delete legal hold cases
   if (cif.confidentialLevel === 'legal_hold') {
     return { allowed: false, reason: 'Cannot delete cases under legal hold' };
   }
 
-  // Only super_admin can archive
-  if (userRole !== 'super_admin' && userRole !== 'Admin') {
+  if (userRole !== 'Admin') {
     return { allowed: false, reason: 'Insufficient permissions' };
   }
 

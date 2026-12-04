@@ -7,6 +7,7 @@ const fsSync = require('fs'); // For streaming
 const Policy = require('../models/Policy');
 const AnonymousFeedback = require('../models/AnonymousFeedback');
 const requireAuth = require('../middleware/requireAuth');
+const { requireFinePermission } = require('../middleware/requireFinePermission');
 const NewNotificationService = require('../services/NewNotificationService');
 const User = require('../models/User');
 
@@ -166,7 +167,7 @@ router.get('/active', requireAuth, async (req, res) => {
 });
 
 // Upload new policy (Admin only)
-router.post('/upload', requireAuth, upload.single('file'), async (req, res) => {
+router.post('/upload', requireAuth, requireFinePermission('policies.manage'), upload.single('file'), async (req, res) => {
     try {
         // Check if user is admin
         if (req.user.role !== 'Admin') {
@@ -289,7 +290,7 @@ router.post('/upload', requireAuth, upload.single('file'), async (req, res) => {
 });
 
 // Replace policy (Admin only)
-router.post('/:id/replace', requireAuth, upload.single('file'), async (req, res) => {
+router.post('/:id/replace', requireAuth, requireFinePermission('policies.manage'), upload.single('file'), async (req, res) => {
     try {
         // Check if user is admin
         if (req.user.role !== 'Admin') {
@@ -412,7 +413,7 @@ router.post('/:id/replace', requireAuth, upload.single('file'), async (req, res)
 });
 
 // Delete policy (Admin only)
-router.delete('/:id', requireAuth, async (req, res) => {
+router.delete('/:id', requireAuth, requireFinePermission('policies.manage'), async (req, res) => {
     try {
         // Check if user is admin
         if (req.user.role !== 'Admin') {
@@ -487,7 +488,7 @@ router.post('/anonymous-feedback', async (req, res) => {
 });
 
 // Get all anonymous feedback (Admin only)
-router.get('/anonymous-feedback', requireAuth, async (req, res) => {
+router.get('/anonymous-feedback', requireAuth, requireFinePermission('policies.feedback.admin'), async (req, res) => {
     try {
         // Check if user is admin
         if (req.user.role !== 'Admin') {
@@ -507,7 +508,7 @@ router.get('/anonymous-feedback', requireAuth, async (req, res) => {
 });
 
 // Delete anonymous feedback (Admin only)
-router.delete('/anonymous-feedback/:id', requireAuth, async (req, res) => {
+router.delete('/anonymous-feedback/:id', requireAuth, requireFinePermission('policies.feedback.admin'), async (req, res) => {
     try {
         // Check if user is admin
         if (req.user.role !== 'Admin') {

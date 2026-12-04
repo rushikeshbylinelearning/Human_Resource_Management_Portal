@@ -63,6 +63,7 @@ export function TeaBreakProvider({ children }) {
   // Tracks the last break ID for which we have already shown a desktop toast this session.
   // Using a ref (not state) because updating it must never trigger a re-render.
   const lastNotifiedBreakIdRef = useRef(null);
+  const hadSocketConnectionRef = useRef(false);
 
   const clearTeaBreak = useCallback(() => {
     setTeaBreakData((prev) => {
@@ -92,13 +93,18 @@ export function TeaBreakProvider({ children }) {
         return;
       }
 
-      if (!force && wasTeaBreakNotified(announcementId)) return;
+      if (!force && (wasTeaBreakNotified(announcementId) || lastNotifiedBreakIdRef.current === announcementId)) {
+        return;
+      }
+      // Claim before the browser call so a second event in the same tick cannot double-toast.
+      lastNotifiedBreakIdRef.current = announcementId;
 
       const label = data.teaBreakType === 'evening' ? 'Evening' : 'Morning';
       const notification = showNotification('☕ Tea Break Started!', {
         body: `${label} tea break — 10 minutes starting now.`,
         icon: '/AMS.webp',
         tag: `tea-break-${announcementId}`,
+        renotify: true,
         onClick: () => {
           const role = userRoleRef.current;
           const dashboardPath =
@@ -109,8 +115,13 @@ export function TeaBreakProvider({ children }) {
 
       if (notification) {
         markTeaBreakNotified(announcementId);
-        lastNotifiedBreakIdRef.current = announcementId;
-      } else if (import.meta.env.DEV) {
+      } else {
+        // Browser refused the toast. Allow a later reconnect sync to try again.
+        if (lastNotifiedBreakIdRef.current === announcementId) {
+          lastNotifiedBreakIdRef.current = null;
+        }
+      }
+      if (!notification && import.meta.env.DEV) {
         console.warn(
           '[TeaBreak] Desktop notification skipped — browser permission:',
           typeof Notification !== 'undefined' ? Notification.permission : 'unsupported'
@@ -206,16 +217,14 @@ export function TeaBreakProvider({ children }) {
 
     const handleTeaBreakStarted = (payload) => {
       if (payload?.clockedInEligible) {
-        // Stamp the ref before applyTeaBreakPayload so that if a reconnect sync fires
-        // concurrently (very unlikely but possible), it won't double-toast.
-        const breakId = normalizeAnnouncementId(payload.announcementId);
-        if (breakId) {
-          lastNotifiedBreakIdRef.current = breakId;
-        }
         applyTeaBreakPayload(payload, { notify: true });
         return;
       }
-      // Admin / non-clocked-in: refresh banner state only
+      // Banner goes to every socket. It must not trigger GET /tea-break/active
+      // or 60 desktops stampede the API and some miss the real toast.
+      if (payload?.bannerOnly) {
+        return;
+      }
       syncActiveTeaBreak({ notifyIfActive: false });
     };
 
@@ -232,16 +241,19 @@ export function TeaBreakProvider({ children }) {
     };
 
     const handleSocketConnect = () => {
-      // Initial connect: restore timer state silently (no toast — the live
-      // tea_break_started event will handle notification for new breaks).
-      syncActiveTeaBreak({ notifyIfActive: false });
-    };
-
-    const handleSocketReconnect = () => {
-      // Reconnect after a disconnect: the client may have missed the tea_break_started
-      // event entirely. Sync with notify so employees who were offline during the
-      // break start still get the desktop toast — dedup is handled inside
-      // syncActiveTeaBreak via lastNotifiedBreakIdRef.
+      const isReconnect = hadSocketConnectionRef.current;
+      hadSocketConnectionRef.current = true;
+      if (!isReconnect) {
+        // First connect: the auth effect already restored timer state.
+        return;
+      }
+      if (socket.recovered) {
+        // The server replayed missed packets, including tea_break_started.
+        syncActiveTeaBreak({ notifyIfActive: false });
+        return;
+      }
+      // Socket.IO v4 emits `reconnect` on the Manager, not the socket, so a
+      // later `connect` is the only signal that a toast may have been missed.
       syncActiveTeaBreak({ notifyIfActive: true });
     };
 
@@ -252,10 +264,10 @@ export function TeaBreakProvider({ children }) {
     socket.on('tea_break_started', handleTeaBreakStarted);
     socket.on('tea_break_stopped', handleTeaBreakStopped);
     socket.on('connect', handleSocketConnect);
-    socket.on('reconnect', handleSocketReconnect);
     window.addEventListener('dashboard-refresh-requested', handleDashboardRefresh);
 
     if (socket.connected) {
+      hadSocketConnectionRef.current = true;
       syncActiveTeaBreak({ notifyIfActive: false });
     }
 
@@ -263,7 +275,6 @@ export function TeaBreakProvider({ children }) {
       socket.off('tea_break_started', handleTeaBreakStarted);
       socket.off('tea_break_stopped', handleTeaBreakStopped);
       socket.off('connect', handleSocketConnect);
-      socket.off('reconnect', handleSocketReconnect);
       window.removeEventListener('dashboard-refresh-requested', handleDashboardRefresh);
     };
   }, [token, authStatus, dismissTeaBreak, syncActiveTeaBreak, applyTeaBreakPayload]);

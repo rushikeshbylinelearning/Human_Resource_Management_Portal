@@ -20,7 +20,7 @@
     box-shadow: none !important;
 }
 
-/* ── Header block (title + tabs + actions) ── */
+/* ── Header block (title + actions) ── */
 .drawer-header {
     position: sticky;
     top: 0;
@@ -33,7 +33,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 18px 16px 0;
+    padding: 18px 16px 14px;
 }
 
 .drawer-title {
@@ -62,75 +62,12 @@
     background: transparent !important;
 }
 
-/* ── Tabs ── */
-.drawer-toolbar {
-    padding: 0 8px;
-}
-
-.notification-drawer-tabs {
-    min-height: 40px;
-}
-
-.notification-drawer-tabs .MuiTabs-flexContainer {
-    gap: 4px;
-}
-
-.notification-drawer-tabs .MuiTab-root {
-    text-transform: none;
-    font-weight: 500;
-    font-size: 0.8rem;
-    min-height: 40px;
-    min-width: 0;
-    padding: 6px 12px;
-    color: var(--nd-text-muted);
-    opacity: 1;
-    outline: none !important;
-    box-shadow: none !important;
-}
-
-.notification-drawer-tabs .MuiTab-root:focus,
-.notification-drawer-tabs .MuiTab-root:focus-visible,
-.notification-drawer-tabs .MuiTab-root.Mui-focusVisible,
-.notification-drawer-tabs button:focus,
-.notification-drawer-tabs button:focus-visible {
-    outline: none !important;
-    box-shadow: none !important;
-    background: transparent;
-}
-
-.notification-drawer-tabs .MuiTab-root.Mui-selected {
-    color: var(--nd-text);
-}
-
-.notification-tab-indicator {
-    background: var(--nd-text) !important;
-    height: 2px !important;
-    border-radius: 1px;
-}
-
-.notification-tab-label {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-}
-
-.tab-count {
-    font-size: 0.7rem;
-    font-weight: 500;
-    color: var(--nd-text-muted);
-    min-width: 1ch;
-}
-
-.notification-drawer-tabs .MuiTab-root.Mui-selected .tab-count {
-    color: rgba(255, 255, 255, 0.65);
-}
-
 /* ── Inline actions ── */
 .drawer-actions {
     display: flex;
     align-items: center;
     gap: 10px;
-    padding: 8px 16px 14px;
+    padding: 0 16px 14px;
 }
 
 .drawer-text-action {

@@ -5,6 +5,8 @@ const express = require('express');
 const router = express.Router();
 const datasetController = require('../controllers/datasetController');
 const authenticateToken = require('../middleware/authenticateToken');
+const { requireFinePermission } = require('../middleware/requireFinePermission');
+const requireHolidayDatasetManage = requireFinePermission('holidays.dataset.manage');
 
 // Middleware to check if user is admin or HR
 const isAdminOrHr = (req, res, next) => {
@@ -21,6 +23,7 @@ const isAdminOrHr = (req, res, next) => {
 // All routes require authentication and admin/HR role
 router.use(authenticateToken);
 router.use(isAdminOrHr);
+router.use(requireHolidayDatasetManage);
 
 // POST /api/admin/holiday-dataset/upload - Upload dataset
 router.post('/upload', datasetController.uploadDataset);

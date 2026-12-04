@@ -17,6 +17,13 @@ import AdminEmployeeDocumentsPanel from './adminEmployee/AdminEmployeeDocumentsP
 import AdminEmployeeKycPanel from './adminEmployee/AdminEmployeeKycPanel';
 import api from '../api/axios';
 import { useAuth } from '../context/AuthContext';
+import { useAuthz } from '../hooks/useAuthz';
+import {
+    permissionForEmployeeField,
+    filterEmployeeUpdatePayload,
+    EMPLOYEE_EDIT_PERMISSIONS,
+} from '../utils/employeeFieldPermissions';
+import { ASSIGNABLE_ROLE_OPTIONS } from '../utils/roleUtils';
 
 import { SkeletonBox } from '../components/SkeletonLoaders';
 import OrgAssignmentFields from './OrgAssignmentFields';
@@ -26,7 +33,7 @@ import {
     primaryBtnSx, profileCardSx, profileTabSx, iconWellSx,
 } from './adminEmployee/adminEmployeeTheme';
 
-const roles = ['Admin', 'HR', 'Employee', 'Intern', 'Operations'];
+const roles = ASSIGNABLE_ROLE_OPTIONS;
 const statusOptions = ['Active', 'Inactive'];
 const employmentStatusOptions = ['Intern', 'Probation', 'Permanent'];
 
@@ -47,6 +54,9 @@ const VALUE_TONES = {
     Permanent: { bg: '#EFF6FF', color: '#1D4ED8', border: '#BFDBFE' },
     Probation: { bg: '#FFF7ED', color: '#C2410C', border: '#FED7AA' },
     Intern: { bg: '#F5F3FF', color: '#6D28D9', border: '#DDD6FE' },
+    'Operations Intern': { bg: '#F5F3FF', color: '#6D28D9', border: '#DDD6FE' },
+    'Management Intern': { bg: '#EEF2FF', color: '#4338CA', border: '#C7D2FE' },
+    'HR Intern': { bg: '#ECFDF3', color: '#166534', border: '#ABEFC6' },
     Single: { bg: '#F8F9FB', color: '#344054', border: '#E7E9EE' },
     Married: { bg: '#ECFDF3', color: '#166534', border: '#ABEFC6' },
     Divorced: { bg: '#FFF7ED', color: '#C2410C', border: '#FED7AA' },
@@ -117,6 +127,25 @@ const AdminEmployeeProfileDialog = ({
     onOpenAdvancedEditor
 }) => {
     const { user } = useAuth();
+    const { can, canAny, permissions: finePermissions } = useAuthz();
+    const rbacSeeded = finePermissions.length > 0;
+    const canEditAny = rbacSeeded
+        ? canAny(EMPLOYEE_EDIT_PERMISSIONS)
+        : ['Admin', 'HR'].includes(user?.role);
+    const fieldEditable = (name) => {
+        if (!rbacSeeded) return true;
+        if (name === 'role') {
+            return can('employee.role.assign') || can('employee.role.assign.admin');
+        }
+        if (name === 'status') {
+            return can('employee.activate') || can('employee.deactivate');
+        }
+        const perm = permissionForEmployeeField(name);
+        return perm ? can(perm) : true;
+    };
+    const assignableRoles = (rbacSeeded ? can('employee.role.assign.admin') : user?.role === 'Admin')
+        ? roles
+        : roles.filter((r) => r !== 'Admin');
     const [formData, setFormData] = useState(defaultFormState);
     const [isEditing, setIsEditing] = useState(mode === 'edit');
     const [saving, setSaving] = useState(false);
@@ -292,7 +321,7 @@ const AdminEmployeeProfileDialog = ({
 
     const buildPayload = () => {
         const orgFields = resolveOrgFields(formData);
-        const payload = {
+        let payload = {
             fullName: formData.fullName,
             employeeCode: formData.employeeCode,
             designation: orgFields.designation,
@@ -344,6 +373,13 @@ const AdminEmployeeProfileDialog = ({
         if (!payload.joiningDate) {
             delete payload.joiningDate;
         }
+
+        if (rbacSeeded) {
+            payload = filterEmployeeUpdatePayload(payload, can);
+            if (!can('employee.personal.update')) delete payload.personalDetails;
+            if (!can('employee.identity.update')) delete payload.identityDetails;
+            if (!can('employee.profile.update')) delete payload.reportingPerson;
+        }
         return payload;
     };
 
@@ -351,10 +387,20 @@ const AdminEmployeeProfileDialog = ({
         if (!employee?._id) return;
         setSaving(true);
         try {
-            await api.put(`/admin/employees/${employee._id}`, buildPayload());
-            setSnackbar({ open: true, severity: 'success', message: 'Employee details updated successfully.' });
+            const { data } = await api.put(`/admin/employees/${employee._id}`, buildPayload());
+            const roleMsg = data?.roleChanged
+                ? ` Role is now ${data.employee?.role || formData.role}.`
+                : '';
+            setSnackbar({
+                open: true,
+                severity: 'success',
+                message: (data?.message || 'Employee details updated successfully.') + roleMsg,
+            });
             setIsEditing(false);
-            onSaved?.();
+            if (data?.employee?.role) {
+                setFormData((prev) => ({ ...prev, role: data.employee.role }));
+            }
+            onSaved?.(data?.employee || null);
         } catch (error) {
             console.error('Failed to update employee profile:', error);
             setSnackbar({
@@ -442,9 +488,18 @@ const AdminEmployeeProfileDialog = ({
                 sx={textFieldSx}
                 type={type}
                 select={select}
+                disabled={!fieldEditable(name)}
                 InputLabelProps={type === 'date' ? { shrink: true } : undefined}
                 inputProps={name === 'phoneNumber' || name === 'emergencyContactNumber' ? { maxLength: 15 } : name === 'addressPincode' ? { maxLength: 10 } : undefined}
-                helperText={name === 'phoneNumber' || name === 'emergencyContactNumber' ? `${formData[name].length} digits` : name === 'addressPincode' ? `${formData[name].length} digits` : undefined}
+                helperText={
+                    !fieldEditable(name)
+                        ? 'Read-only — missing permission'
+                        : name === 'phoneNumber' || name === 'emergencyContactNumber'
+                            ? `${formData[name].length} digits`
+                            : name === 'addressPincode'
+                                ? `${formData[name].length} digits`
+                                : undefined
+                }
             >
                 {select && options.map((option) => (
                     <MenuItem key={option} value={option}>
@@ -457,6 +512,7 @@ const AdminEmployeeProfileDialog = ({
 
     const renderPhoneField = ({ label, name, countryCodeName }) => {
         if (isEditing) {
+            const locked = !fieldEditable(name);
             return (
                 <Stack direction="row" spacing={1}>
                     <Box sx={{ minWidth: 160 }}>
@@ -464,6 +520,7 @@ const AdminEmployeeProfileDialog = ({
                             value={formData[countryCodeName]}
                             onChange={handleCountryCodeChange(countryCodeName)}
                             label="Code"
+                            disabled={locked}
                         />
                     </Box>
                     <TextField
@@ -474,8 +531,9 @@ const AdminEmployeeProfileDialog = ({
                         fullWidth
                         size="small"
                         sx={textFieldSx}
+                        disabled={locked}
                         inputProps={{ maxLength: 15 }}
-                        helperText={`${formData[name].length} digits`}
+                        helperText={locked ? 'Read-only — missing permission' : `${formData[name].length} digits`}
                     />
                 </Stack>
             );
@@ -667,6 +725,7 @@ const AdminEmployeeProfileDialog = ({
                                         onChange={handleOrgFieldsChange}
                                         textFieldSx={textFieldSx}
                                         gridProps={{ xs: 12, sm: 6, md: 4 }}
+                                        disabled={!fieldEditable('department')}
                                     />
                                 ) : (
                                     <>
@@ -676,7 +735,7 @@ const AdminEmployeeProfileDialog = ({
                                 )}
                                 <Field>{renderField({ label: 'Email', name: 'email', type: 'email' })}</Field>
                                 <Field>{renderField({ label: 'Joining Date', name: 'joiningDate', type: 'date' })}</Field>
-                                <Field>{renderField({ label: 'Role', name: 'role', select: true, options: roles, badge: true })}</Field>
+                                <Field>{renderField({ label: 'Role', name: 'role', select: true, options: assignableRoles, badge: true })}</Field>
                                 <Field>{renderField({ label: 'Status', name: 'status', select: true, options: statusOptions, badge: true })}</Field>
                                 <Field>{renderField({ label: 'Employment Status', name: 'employmentStatus', select: true, options: employmentStatusOptions, badge: true })}</Field>
                             </Grid>
@@ -695,6 +754,7 @@ const AdminEmployeeProfileDialog = ({
                                             loading={reportingOptionsLoading}
                                             value={selectedReportingOption}
                                             onChange={handleReportingSelection}
+                                            disabled={!fieldEditable('reportingPerson')}
                                             getOptionLabel={(option) => option?.fullName ? `${option.fullName}${option.employeeCode ? ` (${option.employeeCode})` : ''}` : ''}
                                             isOptionEqualToValue={(option, value) => option?._id === value?._id}
                                             renderInput={(params) => (
@@ -704,6 +764,8 @@ const AdminEmployeeProfileDialog = ({
                                                     placeholder="Search by name"
                                                     size="small"
                                                     sx={textFieldSx}
+                                                    disabled={!fieldEditable('reportingPerson')}
+                                                    helperText={!fieldEditable('reportingPerson') ? 'Read-only — missing permission' : undefined}
                                                     InputProps={{
                                                         ...params.InputProps,
                                                         endAdornment: (
@@ -910,6 +972,7 @@ const AdminEmployeeProfileDialog = ({
                             </Button>
                         </>
                     ) : (
+                        canEditAny && (
                         <Button
                             variant="contained"
                             onClick={() => setIsEditing(true)}
@@ -927,6 +990,7 @@ const AdminEmployeeProfileDialog = ({
                         >
                             Edit Details
                         </Button>
+                        )
                     )}
                 </DialogActions>
             </Dialog>

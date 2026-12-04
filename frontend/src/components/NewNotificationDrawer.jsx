@@ -1,8 +1,8 @@
-import React, { useState, useEffect, useRef, Suspense } from 'react';
+import React, { useState, Suspense } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { openAnnouncementHub } from '../utils/announcementHubEvents';
 import { useAuth } from '../context/AuthContext';
-import { Drawer, Box, Typography, IconButton, List, ListItem, ListItemIcon, ListItemText, Button, Tabs, Tab } from '@mui/material';
+import { Drawer, Box, Typography, IconButton, List, ListItem, ListItemIcon, ListItemText, Button } from '@mui/material';
 import {
     Close as CloseIcon, CheckCircle as CheckCircleIcon, Error as ErrorIcon, Info as InfoIcon,
     Warning as WarningIcon, NotificationsOffOutlined as NotificationsOffOutlinedIcon,
@@ -15,7 +15,6 @@ import useNewNotifications from '../hooks/useNewNotifications';
 import { usePermissions } from '../hooks/usePermissions';
 import api from '../api/axios';
 import '../styles/NotificationDrawer.css';
-import { partitionNotifications, countUnread } from '../utils/requestNotifications';
 import { lazyWithRetry } from '../utils/lazyWithRetry';
 import { SkeletonBox } from '../components/SkeletonLoaders';
 
@@ -320,25 +319,6 @@ const NewNotificationDrawer = ({ open, onClose, onOpenECRModal }) => {
 
     const [teamsModalOpen, setTeamsModalOpen] = useState(false);
     const isAdmin = ['Admin', 'HR'].includes(user?.role);
-    const [adminTab, setAdminTab] = useState(0);
-    const { attendance: attendanceNotifications, requests: requestNotifications } = partitionNotifications(notifications);
-    const attendanceUnread = countUnread(attendanceNotifications);
-    const requestsUnread = countUnread(requestNotifications);
-    const displayedNotifications = isAdmin
-        ? (adminTab === 0 ? attendanceNotifications : requestNotifications)
-        : notifications;
-    const displayedUnread = isAdmin
-        ? (adminTab === 0 ? attendanceUnread : requestsUnread)
-        : unreadCount;
-
-    // On drawer open, prefer the Requests tab when it has unread HR/IT/request items.
-    const wasOpenRef = useRef(false);
-    useEffect(() => {
-        if (open && !wasOpenRef.current && isAdmin && requestsUnread > 0) {
-            setAdminTab(1);
-        }
-        wasOpenRef.current = open;
-    }, [open, isAdmin, requestsUnread]);
 
     const handleOpenTeamsPreview = (notificationId) => {
         onClose();
@@ -559,6 +539,16 @@ const NewNotificationDrawer = ({ open, onClose, onOpenECRModal }) => {
         }
         else if (path === 'attendance') navigate(isAdmin ? '/admin/attendance-summary' : '/dashboard', { state: { refresh: true } });
         else if (path === 'admin/dashboard') navigate('/admin/dashboard', { state: { refresh: true } });
+        else if (path === 'probation') {
+            const tab = navigationData?.params?.tab || 'probation';
+            const focus = navigationData?.params?.focus || metadata?.employeeId || '';
+            const review = navigationData?.params?.review || (metadata?.review ? metadata?.employeeId : '');
+            const params = new URLSearchParams();
+            params.set('tab', tab);
+            if (focus) params.set('focus', focus);
+            if (review) params.set('review', review);
+            navigate(`/probation?${params.toString()}`);
+        }
         else if (path === '/employees' || path === '/admin/employees' || path?.includes('employees')) {
             const employeeId = navigationData?.params?.employeeId || metadata?.employeeId || navigationData?.actionParams?.employeeId;
             const tab = navigationData?.params?.tab;
@@ -605,11 +595,6 @@ const NewNotificationDrawer = ({ open, onClose, onOpenECRModal }) => {
         }
     };
 
-    const handleMarkTabAsRead = async () => {
-        const unread = displayedNotifications.filter((n) => !n.read);
-        await Promise.all(unread.map((n) => markAsRead(n.id)));
-    };
-
     const handleOverrideHalfDay = async (attendanceLogId, notificationId) => {
         try {
             await markAsRead(notificationId);
@@ -637,7 +622,7 @@ const NewNotificationDrawer = ({ open, onClose, onOpenECRModal }) => {
                 <Box className="drawer-header-top">
                     <Typography variant="h6" className="drawer-title">
                         Notifications
-                        {!isAdmin && unreadCount > 0 && (
+                        {unreadCount > 0 && (
                             <span className="drawer-title-count">{unreadCount}</span>
                         )}
                     </Typography>
@@ -646,51 +631,13 @@ const NewNotificationDrawer = ({ open, onClose, onOpenECRModal }) => {
                     </IconButton>
                 </Box>
 
-                {isAdmin && (
-                    <Box className="drawer-toolbar">
-                        <Tabs
-                            value={adminTab}
-                            onChange={(_, v) => setAdminTab(v)}
-                            className="notification-drawer-tabs"
-                            TabIndicatorProps={{ className: 'notification-tab-indicator' }}
-                            slotProps={{ indicator: { className: 'notification-tab-indicator' } }}
-                            sx={{
-                                '& .MuiTab-root': {
-                                    outline: 'none',
-                                    '&:focus, &:focus-visible, &.Mui-focusVisible': {
-                                        outline: 'none',
-                                        boxShadow: 'none',
-                                    },
-                                },
-                            }}
-                        >
-                            <Tab
-                                label={
-                                    <span className="notification-tab-label">
-                                        Attendance
-                                        {attendanceUnread > 0 && <span className="tab-count">{attendanceUnread}</span>}
-                                    </span>
-                                }
-                            />
-                            <Tab
-                                label={
-                                    <span className="notification-tab-label">
-                                        Requests
-                                        {requestsUnread > 0 && <span className="tab-count">{requestsUnread}</span>}
-                                    </span>
-                                }
-                            />
-                        </Tabs>
-                    </Box>
-                )}
-
                 {notifications.length > 0 && (
                     <Box className="drawer-actions">
                         <button
                             type="button"
                             className="drawer-text-action"
-                            onClick={isAdmin ? handleMarkTabAsRead : markAllAsRead}
-                            disabled={displayedUnread === 0}
+                            onClick={markAllAsRead}
+                            disabled={unreadCount === 0}
                         >
                             Mark read
                         </button>
@@ -711,14 +658,10 @@ const NewNotificationDrawer = ({ open, onClose, onOpenECRModal }) => {
             
             <Box className="drawer-body">
                 <NotificationList
-                    items={displayedNotifications}
+                    items={notifications}
                     loadingNotifications={loadingNotifications}
-                    emptyTitle={isAdmin && adminTab === 1 ? 'No Request Logs' : 'All Caught Up!'}
-                    emptySubtitle={
-                        isAdmin && adminTab === 1
-                            ? 'HR queries, IT requests, and resource requests will appear here.'
-                            : 'You have no new notifications.'
-                    }
+                    emptyTitle="All Caught Up!"
+                    emptySubtitle="You have no new notifications."
                     onMarkAsRead={markAsRead}
                     onDelete={deleteNotification}
                     onNavigate={handleNavigate}

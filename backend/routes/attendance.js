@@ -25,9 +25,20 @@ const requireLiveAttendanceAccess = require('../middleware/requireLiveAttendance
 const { getLiveAttendanceOverview } = require('../services/liveAttendanceService');
 const { getMusterRoll } = require('../services/AttendanceSummaryService');
 const isAdminOrHr = require('../middleware/requireAdminOrHr');
+const { requireFinePermission } = require('../middleware/requireFinePermission');
+
+async function getCachedBooleanSetting(key) {
+    const cacheKey = `setting_bool:${key}`;
+    const cached = cache.get(cacheKey);
+    if (typeof cached === 'boolean') return cached;
+    const row = await Setting.findOne({ key }).select('value').lean();
+    const value = !!row?.value;
+    cache.set(cacheKey, value, 60000);
+    return value;
+}
 
 // GET /api/attendance/muster — one-pass month grid for every active employee
-router.get('/muster', authenticateToken, isAdminOrHr, async (req, res) => {
+router.get('/muster', authenticateToken, isAdminOrHr, requireFinePermission('attendance.muster.view'), async (req, res) => {
     try {
         const { startDate, endDate } = req.query;
         if (!startDate || !endDate) {
@@ -120,6 +131,11 @@ router.post('/clock-in', authenticateToken, geofencingMiddleware, async (req, re
         ]);
 
         if (!user) { return res.status(404).json({ error: 'User not found.' }); }
+        const { assertAttendanceActionAllowed } = require('../utils/featurePermissionGate');
+        const clockInGate = assertAttendanceActionAllowed(user, 'clockIn');
+        if (!clockInGate.ok) {
+            return res.status(clockInGate.status).json({ error: clockInGate.error, code: clockInGate.code });
+        }
         if (!user.shiftGroup) { return res.status(400).json({ error: 'Cannot clock in. You have no shift assigned.' }); }
 
         const shiftDurationMinutes = user.shiftGroup.durationHours != null
@@ -422,6 +438,13 @@ router.post('/clock-out', authenticateToken, async (req, res) => {
     const { userId } = req.user;
     const today = getAttendanceDate(userId);
     try {
+        const { assertAttendanceActionAllowed } = require('../utils/featurePermissionGate');
+        const gateUser = await User.findById(userId).select('featurePermissions').lean();
+        const clockOutGate = assertAttendanceActionAllowed(gateUser, 'clockOut');
+        if (!clockOutGate.ok) {
+            return res.status(clockOutGate.status).json({ error: clockOutGate.error, code: clockOutGate.code });
+        }
+
         // PHASE 2 OPTIMIZATION: Parallelize independent queries
         // Batch 1: Log + Breaks check (can run in parallel)
         const log = await AttendanceLog.findOne({ user: userId, attendanceDate: today });
@@ -710,6 +733,23 @@ router.post('/early-checkout-request', authenticateToken, async (req, res) => {
         const cacheService = require('../services/cacheService');
         cacheService.invalidateDashboard(today);
         cache.delete(`employee_dashboard:${userId}:${today}`);
+
+        try {
+            const { getIO } = require('../socketManager');
+            const io = getIO();
+            if (io) {
+                io.emit('attendance_log_updated', {
+                    logId: log._id,
+                    userId,
+                    attendanceDate: today,
+                    timestamp: getISTNow().toISOString(),
+                    message: `${user?.fullName || 'Employee'} requested early checkout`
+                });
+            }
+        } catch (socketError) {
+            console.error('Failed to emit Socket.IO event:', socketError);
+        }
+
         res.status(201).json({
             message: 'Early checkout request sent for admin approval.',
             request: {
@@ -789,10 +829,13 @@ router.patch('/log/:logId/note', authenticateToken, async (req, res) => {
             const u = await User.findById(userId).select('role').lean();
             if (u) role = u.role;
         }
-        const isAdminOrHr = role === 'Admin' || role === 'HR';
-        if (!isAdminOrHr) {
-            return res.status(403).json({
-                error: 'Only Admin or HR can add or edit attendance notes. Notes are read-only for employees.'
+        try {
+            const AuthorizationService = require('../services/AuthorizationService');
+            await AuthorizationService.assert(userId, 'attendance.summary.others.edit');
+        } catch (error) {
+            return res.status(error.status || 403).json({
+                error: error.message || 'Only authorized users can add or edit attendance notes. Notes are read-only for employees.',
+                code: error.code || 'FORBIDDEN_PERMISSION',
             });
         }
 
@@ -1346,19 +1389,26 @@ router.get('/summary', authenticateToken, async (req, res) => {
         // Determine which user's data to fetch
         let targetUserId = currentUserId;
         if (userId) {
-            // Admin/HR can view any user's data
-            if (role !== 'Admin' && role !== 'HR') {
-                return res.status(403).json({ 
-                    error: 'Only Admin and HR can view other users\' attendance.' 
-                });
-            }
             if (!mongoose.Types.ObjectId.isValid(userId)) {
                 return res.status(400).json({ error: 'Invalid user ID format.' });
+            }
+            // Phase 2: others' summary requires attendance.summary.others.view
+            // (legacy Admin|HR still maps via AuthorizationService until cutover)
+            if (String(userId) !== String(currentUserId)) {
+                try {
+                    const AuthorizationService = require('../services/AuthorizationService');
+                    await AuthorizationService.assert(currentUserId, 'attendance.summary.others.view');
+                } catch (error) {
+                    return res.status(error.status || 403).json({
+                        error: error.message || 'Only authorized users can view other users\' attendance.',
+                        code: error.code || 'FORBIDDEN_PERMISSION',
+                    });
+                }
             }
             targetUserId = userId;
         }
 
-        const { resolveAttendanceStatus, generateDateRange } = require('../utils/attendanceStatusResolver');
+        const { resolveAttendanceStatus, generateDateRange, readHolidayOverride } = require('../utils/attendanceStatusResolver');
         const { getGracePeriodMinutes } = require('../utils/gracePeriod');
 
         const dateRange = generateDateRange(startDate, endDate);
@@ -1437,6 +1487,7 @@ router.get('/summary', authenticateToken, async (req, res) => {
                     overriddenBy: 1,
                     overrideReason: 1,
                     overrideType: 1,
+                    overrideHolidayName: 1,
                     adminOverride: 1,
                     lateMinutes: 1,
                     totalWorkingHours: 1,
@@ -1676,6 +1727,7 @@ router.get('/summary', authenticateToken, async (req, res) => {
                 overriddenByAdmin: statusInfo.overriddenByAdmin || false,
                 overrideReason: log?.overrideReason || null,
                 overrideType: log?.overrideType || null,
+                overrideHolidayName: log?.overrideHolidayName || null,
                 adminOverride: log?.adminOverride || null,
                 overriddenAt: log?.overriddenAt || null,
                 overriddenBy: log?.overriddenBy || null,
@@ -1861,6 +1913,25 @@ router.get('/summary', authenticateToken, async (req, res) => {
                 }
             }
 
+            // Holiday override wins over hour-based recalculation in every summary view.
+            const holidayOverride = readHolidayOverride(log);
+            if (holidayOverride) {
+                result.attendanceStatus = 'Holiday';
+                result.isHoliday = true;
+                result.isAbsent = false;
+                result.isWeeklyOff = false;
+                result.isLeave = false;
+                result.isHalfDay = false;
+                result.isWorkingDay = false;
+                result.holidayInfo = holidayOverride.holidayInfo;
+                result.overrideHolidayName = holidayOverride.name;
+                result.statusReason = `Holiday - ${holidayOverride.name}`;
+                result.payableMinutes = 0;
+                if (!log?.clockInTime) {
+                    result.totalWorkedMinutes = 0;
+                }
+            }
+
             return result;
         });
 
@@ -1943,10 +2014,10 @@ router.get('/dashboard/employee', authenticateToken, async (req, res) => {
                 .limit(30)
                 .select('status leaveType leaveDates')
                 .lean(),
-            // 4. Feature toggle: enforce required logout before checkout (single read, no N+1)
-            Setting.findOne({ key: 'enforceRequiredLogoutBeforeCheckout' }).lean(),
+            // 4. Feature toggle: enforce required logout before checkout (cached, shared across the floor)
+            getCachedBooleanSetting('enforceRequiredLogoutBeforeCheckout'),
             // 5. Feature toggle: require admin approval for early checkout
-            Setting.findOne({ key: 'requireAdminApprovalForEarlyCheckout' }).lean(),
+            getCachedBooleanSetting('requireAdminApprovalForEarlyCheckout'),
             // 6. Pending early checkout request for today (disables checkout until approved/rejected)
             (async () => {
                 const log = await AttendanceLog.findOne({ user: userId, attendanceDate: localDate }).select('_id').lean();
@@ -1978,8 +2049,8 @@ router.get('/dashboard/employee', authenticateToken, async (req, res) => {
         }
         const requiredWorkMinutes = hasHalfDayLeave ? 300 : (dailyStatus?.logoutBreakdown?.requiredWorkingMinutes ?? 510);
 
-        const enforceRequiredLogout = !!enforceLogoutSetting?.value;
-        const requireAdminApprovalForEarlyCheckout = !!requireApprovalSetting?.value;
+        const enforceRequiredLogout = enforceLogoutSetting === true;
+        const requireAdminApprovalForEarlyCheckout = requireApprovalSetting === true;
         const isClockedIn = dailyStatus?.status === 'Clocked In' || dailyStatus?.status === 'On Break' || dailyStatus?.status === 'On Auto-Break';
         const nowMs = getISTNow().getTime();
         const requiredAtMs = requiredLogoutAt ? new Date(requiredLogoutAt).getTime() : null;

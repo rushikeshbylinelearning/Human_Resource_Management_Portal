@@ -27,9 +27,24 @@ import RecentActivityCard from '../components/RecentActivityCard';
 import ShiftProgressBar from '../components/ShiftProgressBar';
 import UserAvatar from '../components/common/UserAvatar'; // CENTRALIZED AVATAR COMPONENT
 import PendingPolicyBanner from '../components/PendingPolicyBanner';
+import LifecycleNoticeBanner from '../components/LifecycleNoticeBanner';
 import { ShiftInfoSkeleton, RecentActivitySkeleton, SaturdayScheduleSkeleton, WeeklyTimeCardsSkeleton } from '../components/DashboardSkeletons';
 import { EmployeeDashboardSkeleton, SkeletonBox } from '../components/SkeletonLoaders';
 import { getISTNow, formatISTDate } from '../utils/istTime';
+
+const profileStatusLabel = (person) => {
+    const title = person?.designation || person?.role || 'Employee';
+    if (person?.employmentStatus === 'Permanent' || person?.probationDecision === 'Confirmed') {
+        return `${title} (Permanent)`;
+    }
+    if (person?.employmentStatus === 'Intern' && person?.internshipDecision === 'Completed') {
+        return `${title} (Internship Completed)`;
+    }
+    if (person?.employmentStatus === 'Probation' || person?.probationStatus === 'On Probation') {
+        return `${title} (Probation)`;
+    }
+    return `${title}${person?.employmentStatus ? ` (${person.employmentStatus})` : ''}`;
+};
 import { computeTeaBreakRemainingSeconds } from '../utils/teaBreakTimer';
 import { getUnifiedShiftTimeState } from '../utils/shiftTimeCalculation';
 import {
@@ -375,6 +390,8 @@ const EmployeeDashboardPage = () => {
 
         const loadData = async () => {
             if (!mounted) return;
+            // Auth already loaded the user. A second /auth/me here becomes 60 extra
+            // profile queries when the floor opens the dashboard together.
             if (fetchAllDataRef.current) {
                 await fetchAllDataRef.current(true, false);
             }
@@ -935,6 +952,7 @@ const EmployeeDashboardPage = () => {
             <Box className="employee-dashboard-content">
                 {/* Pending Policy Acknowledgement Banner */}
                 <PendingPolicyBanner />
+                <LifecycleNoticeBanner />
 
                 {error && (
                     <Alert
@@ -1137,7 +1155,7 @@ const EmployeeDashboardPage = () => {
                                 <Typography variant="body2" sx={{ color: '#1f2937', mb: 1, fontWeight: 500, fontSize: '0.8125rem' }}>Employee Code: {contextUser.employeeCode || 'N/A'}</Typography>
                                 <Divider sx={{ my: 1, borderColor: 'var(--theme-red)', borderWidth: '1px', width: '50px', marginX: 'auto' }} />
                                 <Chip
-                                    label={`${contextUser.designation || contextUser.role || 'Employee'}${contextUser.employmentStatus ? ` (${contextUser.employmentStatus})` : ''}`}
+                                    label={profileStatusLabel(contextUser)}
                                     size="small"
                                     sx={{ mt: 1, mb: 2, bgcolor: 'var(--theme-red-light)', color: 'var(--theme-red)', fontWeight: 500, fontSize: '0.75rem' }}
                                 />

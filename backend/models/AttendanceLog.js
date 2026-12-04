@@ -19,7 +19,7 @@ const attendanceLogSchema = new mongoose.Schema({
   lateCount: { type: Number, default: 0 }, // Weekly late count
   attendanceStatus: { 
     type: String, 
-    enum: ['On-time', 'Late', 'Half-day', 'Absent', 'Leave'], 
+    enum: ['On-time', 'Late', 'Half-day', 'Absent', 'Leave', 'Holiday'], 
     default: 'On-time' 
   },
   // Reference to LeaveRequest if this attendance record is for a leave day
@@ -36,6 +36,8 @@ const attendanceLogSchema = new mongoose.Schema({
   },
   overrideReason: { type: String, default: '' },
   overrideType: { type: String, enum: ['fullday', 'halfday', 'holiday', 'leave'], default: null },
+  // Name shown on the calendar when overrideType is 'holiday'. Scoped to this attendance log.
+  overrideHolidayName: { type: String, default: '', maxlength: 100, trim: true },
   // Half-day reason tracking (structured)
   halfDayReasonCode: {
     type: String,

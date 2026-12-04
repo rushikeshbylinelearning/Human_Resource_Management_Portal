@@ -91,6 +91,28 @@ function isWeeklyOff(date, saturdayPolicy = 'All Saturdays Working') {
  * @param {number} [params.gracePeriodMinutes] - Grace period from Setting (lateGraceMinutes). When provided, enforces: within grace + insufficient hours → Incomplete Hours; exceeds grace → Late Arrival.
  * @returns {Object} Resolved status object with all flags
  */
+/**
+ * Admin holiday override stored on an attendance log.
+ * Returns null when this log is not a holiday override.
+ */
+function readHolidayOverride(attendanceLog) {
+    if (!attendanceLog || attendanceLog.overriddenByAdmin !== true) return null;
+    if (attendanceLog.overrideType !== 'holiday' && attendanceLog.adminOverride !== 'Override Holiday') return null;
+    const name = String(
+        attendanceLog.overrideHolidayName
+        || attendanceLog.overrideReason
+        || 'Holiday'
+    ).trim() || 'Holiday';
+    return {
+        name,
+        holidayInfo: {
+            name,
+            date: attendanceLog.attendanceDate || null,
+            isTentative: false,
+        },
+    };
+}
+
 function resolveAttendanceStatus({
     attendanceDate,
     attendanceLog = null,
@@ -150,6 +172,34 @@ function resolveAttendanceStatus({
                 isTentative: holiday.isTentative || false
             },
             leaveInfo: null
+        };
+    }
+
+    // Admin-declared holiday override (this employee only). Official holidays above still win.
+    // Checked before leave and weekly off so the holiday name is what every view shows.
+    const holidayOverride = readHolidayOverride(attendanceLog);
+    if (holidayOverride) {
+        const holidayName = holidayOverride.name;
+
+        return {
+            status: 'Holiday',
+            statusReason: `Holiday - ${holidayName}`,
+            halfDayReason: null,
+            halfDayReasonCode: null,
+            halfDaySource: null,
+            overriddenByAdmin: true,
+            isWorkingDay: false,
+            isHoliday: true,
+            isWeeklyOff: false,
+            isLeave: false,
+            isAbsent: false,
+            isHalfDay: false,
+            holidayInfo: {
+                name: holidayName,
+                date: attendanceLog.attendanceDate || date,
+                isTentative: false,
+            },
+            leaveInfo: null,
         };
     }
     
@@ -580,6 +630,7 @@ module.exports = {
     resolveAttendanceStatus,
     generateDateRange,
     getHolidayForDate,
-    isWeeklyOff
+    isWeeklyOff,
+    readHolidayOverride
 };
 

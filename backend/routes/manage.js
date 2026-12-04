@@ -3,6 +3,7 @@ const express = require('express');
 const router = express.Router();
 const User = require('../models/User');
 const authenticateToken = require('../middleware/authenticateToken');
+const { requireFinePermission } = require('../middleware/requireFinePermission');
 const { validateUserCreation, handleValidationErrors } = require('../middleware/validation');
 const { logError } = require('../utils/logger');
 const attendanceCache = require('../utils/cache');
@@ -95,7 +96,7 @@ const DEFAULT_FEATURE_PERMISSIONS = {
 };
 
 // Test route to verify the endpoint is accessible
-router.get('/test', (req, res) => {
+router.get('/test', [authenticateToken, isAdmin], (req, res) => {
     res.json({ message: 'Manage endpoint is working' });
 });
 
@@ -249,7 +250,7 @@ router.get('/bulk/template', [authenticateToken, isAdmin], async (req, res) => {
 });
 
 // PUT /api/admin/manage/bulk - Apply settings to multiple users
-router.put('/bulk', [authenticateToken, isAdmin], async (req, res) => {
+router.put('/bulk', [authenticateToken, isAdmin, requireFinePermission('users.permissions.override')], async (req, res) => {
     try {
         const { userIds, featurePermissions, applyToAll } = req.body;
 
@@ -395,7 +396,7 @@ router.put('/bulk', [authenticateToken, isAdmin], async (req, res) => {
 });
 
 // PUT /api/admin/manage/:userId - Update user's feature permissions
-router.put('/:userId', [authenticateToken, isAdmin], async (req, res) => {
+router.put('/:userId', [authenticateToken, isAdmin, requireFinePermission('users.permissions.override')], async (req, res) => {
     try {
         const { featurePermissions } = req.body;
 
@@ -525,7 +526,7 @@ router.put('/:userId', [authenticateToken, isAdmin], async (req, res) => {
 });
 
 // POST /api/admin/manage/:userId/reset - Reset user's feature permissions to defaults
-router.post('/:userId/reset', [authenticateToken, isAdmin], async (req, res) => {
+router.post('/:userId/reset', [authenticateToken, isAdmin, requireFinePermission('users.permissions.override')], async (req, res) => {
     try {
         const updatedUser = await User.findByIdAndUpdate(
             req.params.userId,

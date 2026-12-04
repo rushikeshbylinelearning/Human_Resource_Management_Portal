@@ -42,9 +42,15 @@ import { SkeletonBox } from '../components/SkeletonLoaders';
 import { filterActiveEmployees } from '../utils/employeeFilterUtils';
 import BulkAttendanceAssistant from '../components/BulkAttendanceAssistant';
 import usePermissions from '../hooks/usePermissions';
+import { useAuth } from '../context/AuthContext';
+
 const AdminAttendanceSummaryPage = () => {
     const { canAccess } = usePermissions();
+    const { user } = useAuth();
     const canUseBulkAssistant = canAccess.manageBulkAttendanceActions();
+    const canEditOthersAttendance = Array.isArray(user?.permissions)
+        ? user.permissions.includes('attendance.summary.others.edit')
+        : (user?.role === 'Admin');
     const [employees, setEmployees] = useState([]);
     const [selectedEmployeeId, setSelectedEmployeeId] = useState('');
     const [logs, setLogs] = useState([]);
@@ -419,15 +425,14 @@ const AdminAttendanceSummaryPage = () => {
             const dateString = formatISTDate(date);
             
             // Use backend computed fields - NO RECALCULATION
-            const firstIn = log?.firstIn ? formatTimeForDisplay(log.firstIn) : '-';
-            const lastOut = log?.lastOut ? formatTimeForDisplay(log.lastOut) : '-';
-            const totalHours = log?.totalWorkedMinutes ? formatDuration(log.totalWorkedMinutes) : '-';
-            const paidBreak = log?.breaksSummary?.paid ? formatDuration(log.breaksSummary.paid) : '00:00';
-            const unpaidBreak = log?.breaksSummary?.unpaid ? formatDuration(log.breaksSummary.unpaid) : '00:00';
-            const payableHours = log?.payableMinutes ? formatDuration(log.payableMinutes) : '-';
-            
-            // Get status from backend via shared utility
             const statusInfo = getDisplayStatus(log, log?.holidayInfo, log?.leaveInfo);
+            const isHolidayRow = typeof statusInfo.status === 'string' && statusInfo.status.startsWith('Holiday');
+            const firstIn = !isHolidayRow && log?.firstIn ? formatTimeForDisplay(log.firstIn) : '-';
+            const lastOut = !isHolidayRow && log?.lastOut ? formatTimeForDisplay(log.lastOut) : '-';
+            const totalHours = !isHolidayRow && log?.totalWorkedMinutes ? formatDuration(log.totalWorkedMinutes) : '-';
+            const paidBreak = !isHolidayRow && log?.breaksSummary?.paid ? formatDuration(log.breaksSummary.paid) : (isHolidayRow ? '-' : '00:00');
+            const unpaidBreak = !isHolidayRow && log?.breaksSummary?.unpaid ? formatDuration(log.breaksSummary.unpaid) : (isHolidayRow ? '-' : '00:00');
+            const payableHours = !isHolidayRow && log?.payableMinutes ? formatDuration(log.payableMinutes) : '-';
             
             const shift = selectedEmployeeObject?.shiftGroup?.shiftName || 'Morning';
             
@@ -696,8 +701,8 @@ const AdminAttendanceSummaryPage = () => {
                 onClose={handleCloseModal}
                 log={selectedLog}
                 date={selectedDate}
-                isAdmin={true}
-                onSave={handleSaveLog}
+                isAdmin={canEditOthersAttendance}
+                onSave={canEditOthersAttendance ? handleSaveLog : undefined}
                 onRefresh={() => fetchLogsForWeek(currentDate, selectedEmployeeId)}
                 holiday={selectedHoliday}
                 leave={selectedLeave}
@@ -722,12 +727,14 @@ const AdminAttendanceSummaryPage = () => {
                     horizontal: 'right',
                 }}
             >
+                {canEditOthersAttendance && (
                 <MenuItem onClick={handleOverrideAttendanceClick}>
                     <ListItemIcon>
                         <EditIcon fontSize="small" />
                     </ListItemIcon>
                     <ListItemText>Override Attendance</ListItemText>
                 </MenuItem>
+                )}
                 <MenuItem onClick={handleMusterRollClick}>
                     <ListItemIcon>
                         <PeopleIcon fontSize="small" />

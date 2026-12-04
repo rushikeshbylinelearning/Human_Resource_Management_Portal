@@ -3,9 +3,13 @@ const express = require('express');
 const router = express.Router();
 const publicFormController = require('../../controllers/publicFormController');
 const requireAuth = require('../../middleware/requireAuth');
+const requireAdminOrHr = require('../../middleware/requireAdminOrHr');
+const { requireFinePermission } = require('../../middleware/requireFinePermission');
 
-// All routes require authentication
+// All routes require authentication + Admin|HR + fine permission (Phase 0 + Phase 3)
 router.use(requireAuth);
+router.use(requireAdminOrHr);
+router.use(requireFinePermission('employee.public_form.generate'));
 
 /**
  * Generate token for employee

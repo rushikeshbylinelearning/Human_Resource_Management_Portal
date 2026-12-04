@@ -1,43 +1,10 @@
 const AnnouncementMessage = require('../models/AnnouncementMessage');
-const AttendanceLog = require('../models/AttendanceLog');
-const AttendanceSession = require('../models/AttendanceSession');
-const { getISTDateString, getISTNow } = require('../utils/istTime');
+const { getISTNow } = require('../utils/istTime');
 const { markTeaBreakEnded } = require('./teaBreakState');
 const { stopEnforcement } = require('../jobs/teaBreakEnforcer');
+const { getClockedInEmployeeIds, invalidateActiveTeaBreakCache } = require('./teaBreakService');
 
 const SAFETY_CUTOFF_MS = 60 * 60 * 1000; // Use longer cutoff to handle lunch breaks
-
-// Uses exactly 2 queries regardless of employee count (batched, no N+1).
-async function getClockedInEmployeeIds() {
-  const today = getISTDateString();
-
-  // Query 1: all today's logs that are clocked in but not clocked out
-  const logs = await AttendanceLog.find({
-    attendanceDate: today,
-    clockInTime: { $ne: null },
-    clockOutTime: null,
-  })
-    .select('_id user')
-    .lean();
-
-  if (logs.length === 0) return [];
-
-  const logIds = logs.map((l) => l._id);
-
-  // Query 2: find which of those logs have an open session (single batched query)
-  const activeSessions = await AttendanceSession.find({
-    attendanceLog: { $in: logIds },
-    endTime: null,
-  })
-    .select('attendanceLog')
-    .lean();
-
-  const activeLogIdSet = new Set(activeSessions.map((s) => String(s.attendanceLog)));
-
-  return logs
-    .filter((l) => activeLogIdSet.has(String(l._id)))
-    .map((l) => String(l.user));
-}
 
 /**
  * Stop a tea break announcement for all employees (Admin/HR).
@@ -54,6 +21,7 @@ async function stopTeaBreakAnnouncement(announcementId) {
 
   announcement.teaBreakStoppedAt = getISTNow();
   await announcement.save();
+  invalidateActiveTeaBreakCache();
 
   stopEnforcement(announcementId);
 

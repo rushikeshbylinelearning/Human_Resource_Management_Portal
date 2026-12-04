@@ -168,12 +168,13 @@ const PollCreateForm = ({ onCreated }) => {
 
   return (
     <form className="poll-create-form" onSubmit={handleSubmit}>
-      <h3>Create a poll</h3>
-      <p className="poll-create-desc">
-        Build a multi-question survey or import from PDF (parsed in your browser only).
-        Best results: numbered questions with options as a), b), bullets, or indented lines
-        under each question. Titles and instructions are filtered out automatically.
-      </p>
+      <div className="poll-create-intro">
+        <h3>Create a poll</h3>
+        <p className="poll-create-desc">
+          Ask one question or a short survey. You can also import numbered questions from a PDF.
+          Options should be written as a), b), bullets, or indented lines.
+        </p>
+      </div>
 
       <div className="poll-create-pdf-zone">
         <input
@@ -256,12 +257,16 @@ const PollCreateForm = ({ onCreated }) => {
                 <label>Options</label>
                 {q.options.map((opt, optIdx) => (
                   <div key={optIdx} className="poll-create-option-row">
+                    <span className="poll-create-option-letter" aria-hidden="true">
+                      {String.fromCharCode(65 + optIdx)}
+                    </span>
                     <input
                       type="text"
                       value={opt}
                       onChange={(e) => updateOption(qIdx, optIdx, e.target.value)}
                       placeholder={`Option ${optIdx + 1}`}
                       maxLength={200}
+                      aria-label={`Option ${String.fromCharCode(65 + optIdx)}`}
                     />
                     {q.options.length > MIN_OPTIONS && (
                       <button

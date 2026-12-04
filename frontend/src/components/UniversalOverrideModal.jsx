@@ -328,6 +328,7 @@ const UniversalOverrideModal = ({ open, onClose, employees: employeesProp, onSuc
     const [calOpen,   setCalOpen]   = useState(false);
     const [selecting, setSelecting] = useState('start');
     const [ovType,    setOvType]    = useState('fullday');
+    const [holidayName, setHolidayName] = useState('');
     const [lvType,    setLvType]    = useState('Sick');
     const [maxDays,   setMaxDays]   = useState(3);
     const [result,    setResult]    = useState(null);
@@ -343,7 +344,7 @@ const UniversalOverrideModal = ({ open, onClose, employees: employeesProp, onSuc
         const t = getISTDateString();
         setMode('override'); setAllEmp(true); setSelIds([]);
         setUseRange(false); setStart(t); setEnd(t);
-        setOvType('fullday'); setNote(''); setLvType('Sick'); setMaxDays(3);
+        setOvType('fullday'); setHolidayName(''); setNote(''); setLvType('Sick'); setMaxDays(3);
         setErrMsg(''); setConfirm(false); setResult(null); setCalOpen(false);
     }, [open]);
 
@@ -361,7 +362,8 @@ const UniversalOverrideModal = ({ open, onClose, employees: employeesProp, onSuc
         && (!useRange || (!!endDate && startDate <= endDate))
         && note.trim().length > 0
         && dayCount > 0 && dayCount <= MAX
-        && (mode !== 'absentToLeave' || maxDays >= 1);
+        && (mode !== 'absentToLeave' || maxDays >= 1)
+        && (mode !== 'override' || ovType !== 'holiday' || (holidayName.trim().length > 0 && holidayName.trim().length <= 100));
 
     const handlePreset = (p) => {
         const ce = p.end > todayIST ? todayIST : p.end;
@@ -383,6 +385,7 @@ const UniversalOverrideModal = ({ open, onClose, employees: employeesProp, onSuc
                     employeeScope: allEmp ? 'all' : selIds,
                     startDate: s, endDate: useRange ? e : undefined,
                     overrideType: ovType, overrideNote: note.trim(),
+                    ...(ovType === 'holiday' ? { holidayName: holidayName.trim().replace(/\s+/g, ' ') } : {}),
                 })).data;
             } else {
                 data = (await api.post('/admin/attendance/absent-to-leave', {
@@ -849,6 +852,34 @@ const UniversalOverrideModal = ({ open, onClose, employees: employeesProp, onSuc
                         </Section>
                     )}
 
+                    {mode==='override' && ovType==='holiday' && (
+                        <Section label="Holiday *">
+                            <TextField fullWidth size="small"
+                                placeholder="e.g. Diwali, Republic Day, Foundation Day"
+                                value={holidayName}
+                                onChange={e=>setHolidayName(e.target.value.slice(0, 100))}
+                                helperText={
+                                    <Typography component="span" sx={{ fontSize:'0.75rem', fontFamily:FONT,
+                                        color: holidayName.trim() ? C.textMuted : C.red, fontWeight:500 }}>
+                                        {holidayName.trim()
+                                            ? 'Shown on the calendar for each selected date'
+                                            : 'Enter which holiday this is'}
+                                    </Typography>
+                                }
+                                sx={{
+                                    '& .MuiOutlinedInput-root':{
+                                        borderRadius:'14px', bgcolor:C.surface, fontFamily:FONT, fontSize:'0.875rem',
+                                        transition:'all 0.15s',
+                                        '& fieldset':{ borderColor:C.border },
+                                        '&:hover fieldset':{ borderColor:C.borderFocus },
+                                        '&.Mui-focused fieldset':{ borderColor:C.blue, borderWidth:2 },
+                                    },
+                                    '& .MuiInputBase-input::placeholder':{ color:C.textMuted, opacity:0.7 },
+                                }}
+                            />
+                        </Section>
+                    )}
+
                     {/* ── Leave config (absent→leave mode) ── */}
                     {mode==='absentToLeave' && (
                         <Section label="Leave Configuration">
@@ -1012,6 +1043,7 @@ const UniversalOverrideModal = ({ open, onClose, employees: employeesProp, onSuc
                         { label:'Scope',      val: allEmp ? 'All employees' : `${selIds.length} selected` },
                         { label:'Date range', val: `${fmtDisplay(startDate, useRange ? effEnd : null)} (${dayCount}d)` },
                         { label:'Action',     val: mode==='absentToLeave' ? `Absent → ${lvLabel} Leave` : ovLabel },
+                        ...(mode==='override' && ovType==='holiday' ? [{ label:'Holiday', val: holidayName.trim() }] : []),
                         ...(mode==='absentToLeave' ? [{ label:'Max days/employee', val: `${maxDays}` }] : []),
                     ].map(row=>(
                         <Box key={row.label} sx={{ display:'flex', justifyContent:'space-between', alignItems:'baseline', py:0.875,

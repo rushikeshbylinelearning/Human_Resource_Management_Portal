@@ -2,6 +2,8 @@ const express = require('express');
 const router = express.Router();
 const holidayController = require('../controllers/holidayController');
 const authenticateToken = require('../middleware/authenticateToken');
+const { requireFinePermission } = require('../middleware/requireFinePermission');
+const requireHolidaysManage = requireFinePermission('holidays.manage');
 
 // Middleware to check if user is admin or HR
 const isAdminOrHr = (req, res, next) => {
@@ -16,15 +18,15 @@ const isAdminOrHr = (req, res, next) => {
 };
 
 // Admin routes - require authentication and admin/HR role
-router.get('/admin', [authenticateToken, isAdminOrHr], holidayController.getAllHolidays);
-router.post('/admin', [authenticateToken, isAdminOrHr], holidayController.createHoliday);
-router.post('/admin/bulk', [authenticateToken, isAdminOrHr], holidayController.bulkUploadHolidays);
-router.put('/admin/:id', [authenticateToken, isAdminOrHr], holidayController.updateHoliday);
-router.put('/admin/:id/override', [authenticateToken, isAdminOrHr], holidayController.applyManualOverride);
-router.delete('/admin/:id', [authenticateToken, isAdminOrHr], holidayController.deleteHoliday);
-router.put('/admin/:id/move', [authenticateToken, isAdminOrHr], holidayController.moveHoliday);
-router.get('/admin/:id/history', [authenticateToken, isAdminOrHr], holidayController.getEditHistory);
-router.post('/admin/:id/lock', [authenticateToken, isAdminOrHr], holidayController.toggleLockHoliday);
+router.get('/admin', [authenticateToken, isAdminOrHr, requireHolidaysManage], holidayController.getAllHolidays);
+router.post('/admin', [authenticateToken, isAdminOrHr, requireHolidaysManage], holidayController.createHoliday);
+router.post('/admin/bulk', [authenticateToken, isAdminOrHr, requireHolidaysManage], holidayController.bulkUploadHolidays);
+router.put('/admin/:id', [authenticateToken, isAdminOrHr, requireHolidaysManage], holidayController.updateHoliday);
+router.put('/admin/:id/override', [authenticateToken, isAdminOrHr, requireHolidaysManage], holidayController.applyManualOverride);
+router.delete('/admin/:id', [authenticateToken, isAdminOrHr, requireHolidaysManage], holidayController.deleteHoliday);
+router.put('/admin/:id/move', [authenticateToken, isAdminOrHr, requireHolidaysManage], holidayController.moveHoliday);
+router.get('/admin/:id/history', [authenticateToken, isAdminOrHr, requireHolidaysManage], holidayController.getEditHistory);
+router.post('/admin/:id/lock', [authenticateToken, isAdminOrHr, requireHolidaysManage], holidayController.toggleLockHoliday);
 
 // Employee routes - require authentication only
 router.get('/leaves', authenticateToken, holidayController.getEmployeeHolidays);

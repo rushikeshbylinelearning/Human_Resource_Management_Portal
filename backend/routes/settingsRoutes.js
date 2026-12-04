@@ -5,9 +5,15 @@ const router = express.Router();
 const Setting = require('../models/Setting');
 const authenticateToken = require('../middleware/authenticateToken');
 const isAdminOrHr = require('../middleware/requireAdminOrHr');
+const { requireFinePermission } = require('../middleware/requireFinePermission');
 const cache = require('../utils/cache');
 const User = require('../models/User');
 
+const requireSettingsEmails = requireFinePermission('settings.notifications.emails');
+const requireYearEndSettings = requireFinePermission('settings.year_end.manage');
+const requireSecuritySettings = requireFinePermission('settings.security.update');
+const requireLeavesSectionSettings = requireFinePermission('settings.leaves_section.configure');
+const requireTeamsSettings = requireFinePermission('settings.teams.configure');
 
 // Admin-only middleware for RBAC-protected settings (e.g. enforce required logout toggle)
 const isAdmin = (req, res, next) => {
@@ -30,7 +36,7 @@ const {
 } = require('../utils/leavesSectionSetting');
 
 // GET /api/admin/settings/hr-emails - Get the list of HR emails
-router.get('/hr-emails', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.get('/hr-emails', [authenticateToken, isAdminOrHr, requireSettingsEmails], async (req, res) => {
     try {
         const setting = await Setting.findOne({ key: HR_EMAIL_KEY });
         res.json(setting ? setting.value : []); // Return emails array or empty array if not found
@@ -40,7 +46,7 @@ router.get('/hr-emails', [authenticateToken, isAdminOrHr], async (req, res) => {
 });
 
 // POST /api/admin/settings/hr-emails - Add a new email to the list
-router.post('/hr-emails', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.post('/hr-emails', [authenticateToken, isAdminOrHr, requireSettingsEmails], async (req, res) => {
     const { email } = req.body;
     if (!email) {
         return res.status(400).json({ error: 'Email is required.' });
@@ -61,7 +67,7 @@ router.post('/hr-emails', [authenticateToken, isAdminOrHr], async (req, res) => 
 });
 
 // DELETE /api/admin/settings/hr-emails - Remove an email from the list
-router.delete('/hr-emails', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.delete('/hr-emails', [authenticateToken, isAdminOrHr, requireSettingsEmails], async (req, res) => {
     const { email } = req.body;
     if (!email) {
         return res.status(400).json({ error: 'Email is required.' });
@@ -80,7 +86,7 @@ router.delete('/hr-emails', [authenticateToken, isAdminOrHr], async (req, res) =
 });
 
 // GET /api/admin/settings/hiring-emails - Get the list of hiring emails
-router.get('/hiring-emails', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.get('/hiring-emails', [authenticateToken, isAdminOrHr, requireSettingsEmails], async (req, res) => {
     try {
         const setting = await Setting.findOne({ key: HIRING_EMAIL_KEY });
         res.json(setting ? setting.value : []); // Return emails array or empty array if not found
@@ -90,7 +96,7 @@ router.get('/hiring-emails', [authenticateToken, isAdminOrHr], async (req, res) 
 });
 
 // POST /api/admin/settings/hiring-emails - Add a new email to the hiring list
-router.post('/hiring-emails', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.post('/hiring-emails', [authenticateToken, isAdminOrHr, requireSettingsEmails], async (req, res) => {
     const { email } = req.body;
     if (!email) {
         return res.status(400).json({ error: 'Email is required.' });
@@ -111,7 +117,7 @@ router.post('/hiring-emails', [authenticateToken, isAdminOrHr], async (req, res)
 });
 
 // DELETE /api/admin/settings/hiring-emails - Remove an email from the hiring list
-router.delete('/hiring-emails', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.delete('/hiring-emails', [authenticateToken, isAdminOrHr, requireSettingsEmails], async (req, res) => {
     const { email } = req.body;
     if (!email) {
         return res.status(400).json({ error: 'Email is required.' });
@@ -130,7 +136,7 @@ router.delete('/hiring-emails', [authenticateToken, isAdminOrHr], async (req, re
 });
 
 // GET /api/admin/settings/year-end-feature - Get the year-end feature enabled status
-router.get('/year-end-feature', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.get('/year-end-feature', [authenticateToken, isAdminOrHr, requireYearEndSettings], async (req, res) => {
     try {
         const setting = await Setting.findOne({ key: YEAR_END_FEATURE_KEY });
         res.json({ enabled: setting ? setting.value : false }); // Return enabled status, default to false if not found
@@ -140,7 +146,7 @@ router.get('/year-end-feature', [authenticateToken, isAdminOrHr], async (req, re
 });
 
 // POST /api/admin/settings/year-end-feature - Update the year-end feature enabled status
-router.post('/year-end-feature', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.post('/year-end-feature', [authenticateToken, isAdminOrHr, requireYearEndSettings], async (req, res) => {
     const { enabled } = req.body;
     
     if (typeof enabled !== 'boolean') {
@@ -160,7 +166,7 @@ router.post('/year-end-feature', [authenticateToken, isAdminOrHr], async (req, r
 });
 
 // GET /api/admin/settings/enforce-required-logout - Get "Enforce Required Logout Before Checkout" toggle (Admin only)
-router.get('/enforce-required-logout', [authenticateToken, isAdmin], async (req, res) => {
+router.get('/enforce-required-logout', [authenticateToken, isAdmin, requireSecuritySettings], async (req, res) => {
     try {
         const setting = await Setting.findOne({ key: ENFORCE_REQUIRED_LOGOUT_KEY });
         res.json({ enabled: setting ? !!setting.value : false });
@@ -170,7 +176,7 @@ router.get('/enforce-required-logout', [authenticateToken, isAdmin], async (req,
 });
 
 // POST /api/admin/settings/enforce-required-logout - Update toggle (hot-applied; no deploy/refresh required)
-router.post('/enforce-required-logout', [authenticateToken, isAdmin], async (req, res) => {
+router.post('/enforce-required-logout', [authenticateToken, isAdmin, requireSecuritySettings], async (req, res) => {
     const { enabled } = req.body;
     if (typeof enabled !== 'boolean') {
         return res.status(400).json({ error: 'Enabled must be a boolean value.' });
@@ -183,6 +189,7 @@ router.post('/enforce-required-logout', [authenticateToken, isAdmin], async (req
         );
         // Invalidate employee dashboard cache so next load gets fresh canCheckout (hot-applied)
         cache.deletePattern('employee_dashboard:*');
+        cache.delete('setting_bool:enforceRequiredLogoutBeforeCheckout');
         res.json({ enabled: !!updatedSetting.value });
     } catch (error) {
         res.status(500).json({ error: 'Server error updating enforce required logout setting.' });
@@ -190,7 +197,7 @@ router.post('/enforce-required-logout', [authenticateToken, isAdmin], async (req
 });
 
 // GET /api/admin/settings/require-admin-approval-early-checkout - Get "Require Admin Approval for Early Checkout" toggle (Admin only)
-router.get('/require-admin-approval-early-checkout', [authenticateToken, isAdmin], async (req, res) => {
+router.get('/require-admin-approval-early-checkout', [authenticateToken, isAdmin, requireSecuritySettings], async (req, res) => {
     try {
         const setting = await Setting.findOne({ key: REQUIRE_ADMIN_APPROVAL_EARLY_CHECKOUT_KEY });
         res.json({ enabled: setting ? !!setting.value : false });
@@ -200,7 +207,7 @@ router.get('/require-admin-approval-early-checkout', [authenticateToken, isAdmin
 });
 
 // POST /api/admin/settings/require-admin-approval-early-checkout - Update toggle (hot-applied)
-router.post('/require-admin-approval-early-checkout', [authenticateToken, isAdmin], async (req, res) => {
+router.post('/require-admin-approval-early-checkout', [authenticateToken, isAdmin, requireSecuritySettings], async (req, res) => {
     const { enabled } = req.body;
     if (typeof enabled !== 'boolean') {
         return res.status(400).json({ error: 'Enabled must be a boolean value.' });
@@ -212,6 +219,7 @@ router.post('/require-admin-approval-early-checkout', [authenticateToken, isAdmi
             { upsert: true, new: true }
         );
         cache.deletePattern('employee_dashboard:*');
+        cache.delete('setting_bool:requireAdminApprovalForEarlyCheckout');
         res.json({ enabled: !!updatedSetting.value });
     } catch (error) {
         res.status(500).json({ error: 'Server error updating require admin approval for early checkout setting.' });
@@ -219,7 +227,7 @@ router.post('/require-admin-approval-early-checkout', [authenticateToken, isAdmi
 });
 
 // GET /api/admin/settings/leaves-section - whether employees/interns can see Leaves
-router.get('/leaves-section', [authenticateToken, isAdmin], async (req, res) => {
+router.get('/leaves-section', [authenticateToken, isAdmin, requireLeavesSectionSettings], async (req, res) => {
     try {
         const enabled = await isLeavesSectionEnabled();
         res.json({ enabled });
@@ -229,7 +237,7 @@ router.get('/leaves-section', [authenticateToken, isAdmin], async (req, res) => 
 });
 
 // POST /api/admin/settings/leaves-section - hide/show Leaves for employees and interns
-router.post('/leaves-section', [authenticateToken, isAdmin], async (req, res) => {
+router.post('/leaves-section', [authenticateToken, isAdmin, requireLeavesSectionSettings], async (req, res) => {
     const { enabled } = req.body;
     if (typeof enabled !== 'boolean') {
         return res.status(400).json({ error: 'Enabled must be a boolean value.' });
@@ -270,7 +278,7 @@ const {
 } = require('../services/teamsAttendanceNotificationService');
 
 // GET /api/admin/settings/teams-webhook
-router.get('/teams-webhook', [authenticateToken, isAdmin], async (req, res) => {
+router.get('/teams-webhook', [authenticateToken, isAdmin, requireTeamsSettings], async (req, res) => {
     try {
         const [webhookSetting, configSetting] = await Promise.all([
             Setting.findOne({ key: TEAMS_WEBHOOK_KEY }),
@@ -286,7 +294,7 @@ router.get('/teams-webhook', [authenticateToken, isAdmin], async (req, res) => {
 });
 
 // POST /api/admin/settings/teams-webhook  { webhookUrl }
-router.post('/teams-webhook', [authenticateToken, isAdmin], async (req, res) => {
+router.post('/teams-webhook', [authenticateToken, isAdmin, requireTeamsSettings], async (req, res) => {
     const { webhookUrl } = req.body;
     if (!webhookUrl || !webhookUrl.startsWith('https://')) {
         return res.status(400).json({ error: 'A valid https:// webhook URL is required.' });
@@ -304,7 +312,7 @@ router.post('/teams-webhook', [authenticateToken, isAdmin], async (req, res) => 
 });
 
 // DELETE /api/admin/settings/teams-webhook
-router.delete('/teams-webhook', [authenticateToken, isAdmin], async (req, res) => {
+router.delete('/teams-webhook', [authenticateToken, isAdmin, requireTeamsSettings], async (req, res) => {
     try {
         await Setting.findOneAndDelete({ key: TEAMS_WEBHOOK_KEY });
         res.json({ success: true });
@@ -314,7 +322,7 @@ router.delete('/teams-webhook', [authenticateToken, isAdmin], async (req, res) =
 });
 
 // POST /api/admin/settings/teams-report-config  { config }
-router.post('/teams-report-config', [authenticateToken, isAdmin], async (req, res) => {
+router.post('/teams-report-config', [authenticateToken, isAdmin, requireTeamsSettings], async (req, res) => {
     const { config } = req.body;
     if (!config || typeof config !== 'object') {
         return res.status(400).json({ error: 'config object is required.' });
@@ -333,7 +341,7 @@ router.post('/teams-report-config', [authenticateToken, isAdmin], async (req, re
 });
 
 // GET /api/admin/settings/teams-preview?scope=morning|afternoon|all
-router.get('/teams-preview', [authenticateToken, isAdmin], async (req, res) => {
+router.get('/teams-preview', [authenticateToken, isAdmin, requireTeamsSettings], async (req, res) => {
     try {
         const scope = ['morning', 'afternoon', 'all'].includes(req.query.scope) ? req.query.scope : 'all';
         const previewData = await getPreviewData(scope);
@@ -345,7 +353,7 @@ router.get('/teams-preview', [authenticateToken, isAdmin], async (req, res) => {
 });
 
 // POST /api/admin/settings/teams-webhook/send-edited — send (possibly edited) report
-router.post('/teams-webhook/send-edited', [authenticateToken, isAdmin], async (req, res) => {
+router.post('/teams-webhook/send-edited', [authenticateToken, isAdmin, requireTeamsSettings], async (req, res) => {
     try {
         const { sections, config, todayStr, reportLabel } = req.body;
         if (!sections || !config) {
@@ -362,7 +370,7 @@ router.post('/teams-webhook/send-edited', [authenticateToken, isAdmin], async (r
 // ─── Status Override routes ────────────────────────────────────────────────────
 
 // GET /api/admin/settings/teams-status-overrides?date=YYYY-MM-DD
-router.get('/teams-status-overrides', [authenticateToken, isAdmin], async (req, res) => {
+router.get('/teams-status-overrides', [authenticateToken, isAdmin, requireTeamsSettings], async (req, res) => {
     try {
         const overrides = await getStatusOverrides(req.query.date || null);
         res.json({ overrides });
@@ -373,7 +381,7 @@ router.get('/teams-status-overrides', [authenticateToken, isAdmin], async (req, 
 
 // POST /api/admin/settings/teams-status-overrides — create/update override
 // Body: { employeeId, employeeName, designation, date, status, reason }
-router.post('/teams-status-overrides', [authenticateToken, isAdmin], async (req, res) => {
+router.post('/teams-status-overrides', [authenticateToken, isAdmin, requireTeamsSettings], async (req, res) => {
     try {
         const { employeeId, employeeName, designation, date, status, reason } = req.body;
         if (!employeeId || !date || !status) {
@@ -401,7 +409,7 @@ router.post('/teams-status-overrides', [authenticateToken, isAdmin], async (req,
 });
 
 // DELETE /api/admin/settings/teams-status-overrides?employeeId=X&date=YYYY-MM-DD
-router.delete('/teams-status-overrides', [authenticateToken, isAdmin], async (req, res) => {
+router.delete('/teams-status-overrides', [authenticateToken, isAdmin, requireTeamsSettings], async (req, res) => {
     try {
         const { employeeId, date } = req.query;
         if (!employeeId || !date) return res.status(400).json({ error: 'employeeId and date are required.' });
@@ -413,7 +421,7 @@ router.delete('/teams-status-overrides', [authenticateToken, isAdmin], async (re
 });
 
 // POST /api/admin/settings/teams-webhook/test
-router.post('/teams-webhook/test', [authenticateToken, isAdmin], async (req, res) => {
+router.post('/teams-webhook/test', [authenticateToken, isAdmin, requireTeamsSettings], async (req, res) => {
     try {
         const setting = await Setting.findOne({ key: TEAMS_WEBHOOK_KEY });
         if (!setting?.value) {
@@ -432,7 +440,7 @@ router.post('/teams-webhook/test', [authenticateToken, isAdmin], async (req, res
 const { getUpcomingLeaves, sendUpcomingLeavesReport } = require('../services/teamsUpcomingLeavesService');
 
 // GET /api/admin/settings/teams-upcoming-leaves?weeks=2
-router.get('/teams-upcoming-leaves', [authenticateToken, isAdmin], async (req, res) => {
+router.get('/teams-upcoming-leaves', [authenticateToken, isAdmin, requireTeamsSettings], async (req, res) => {
     try {
         const weeksAhead = parseInt(req.query.weeks) || 2;
         if (weeksAhead < 1 || weeksAhead > 8) {
@@ -447,7 +455,7 @@ router.get('/teams-upcoming-leaves', [authenticateToken, isAdmin], async (req, r
 });
 
 // POST /api/admin/settings/teams-upcoming-leaves/send
-router.post('/teams-upcoming-leaves/send', [authenticateToken, isAdmin], async (req, res) => {
+router.post('/teams-upcoming-leaves/send', [authenticateToken, isAdmin, requireTeamsSettings], async (req, res) => {
     try {
         const { employees, weeksAhead, startDate, endDate } = req.body;
         if (!employees || !weeksAhead || !startDate || !endDate) {
@@ -463,7 +471,7 @@ router.post('/teams-upcoming-leaves/send', [authenticateToken, isAdmin], async (
 
 // GET /api/admin/settings/teams-upcoming-leaves/employees
 // Returns all active non-admin employees for the "add manually" dropdown
-router.get('/teams-upcoming-leaves/employees', [authenticateToken, isAdmin], async (req, res) => {
+router.get('/teams-upcoming-leaves/employees', [authenticateToken, isAdmin, requireTeamsSettings], async (req, res) => {
     try {
         const employees = await User.find({ isActive: true, role: { $nin: ['Admin'] } })
             .select('_id fullName designation department')

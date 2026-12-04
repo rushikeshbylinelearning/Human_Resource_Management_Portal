@@ -4,6 +4,7 @@ const OfficeLocation = require('../models/OfficeLocation');
 const authenticateToken = require('../middleware/authenticateToken');
 const { geofencingMiddleware } = require('../middleware/geofencingMiddleware');
 const mongoose = require('mongoose');
+const { requireFinePermission } = require('../middleware/requireFinePermission');
 
 const router = express.Router();
 
@@ -11,7 +12,7 @@ const router = express.Router();
 router.use(authenticateToken);
 
 // Get all office locations (Admin/HR only)
-router.get('/', async (req, res) => {
+router.get('/', requireFinePermission('locations.view'), async (req, res) => {
     try {
         // Only Admin and HR can view office locations
         if (req.user.role !== 'Admin' && req.user.role !== 'HR') {
@@ -27,7 +28,7 @@ router.get('/', async (req, res) => {
 });
 
 // Get specific office location (Admin/HR only)
-router.get('/:id', async (req, res) => {
+router.get('/:id', requireFinePermission('locations.view'), async (req, res) => {
     try {
         if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
             return res.status(400).json({ error: 'Invalid office location ID format.' });
@@ -50,7 +51,7 @@ router.get('/:id', async (req, res) => {
 });
 
 // Create new office location (Admin only)
-router.post('/', async (req, res) => {
+router.post('/', requireFinePermission('locations.manage'), async (req, res) => {
     try {
         // Only Admin can create office locations
         if (req.user.role !== 'Admin') {
@@ -101,7 +102,7 @@ router.post('/', async (req, res) => {
 });
 
 // Update office location (Admin only)
-router.put('/:id', async (req, res) => {
+router.put('/:id', requireFinePermission('locations.manage'), async (req, res) => {
     try {
         if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
             return res.status(400).json({ error: 'Invalid office location ID format.' });
@@ -153,7 +154,7 @@ router.put('/:id', async (req, res) => {
 });
 
 // Delete office location (Admin only)
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', requireFinePermission('locations.manage'), async (req, res) => {
     try {
         if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
             return res.status(400).json({ error: 'Invalid office location ID format.' });
@@ -177,7 +178,7 @@ router.delete('/:id', async (req, res) => {
 });
 
 // Check current location against geofence (for testing)
-router.post('/check-location', async (req, res) => {
+router.post('/check-location', requireFinePermission('locations.geofence.check'), async (req, res) => {
     try {
         const { latitude, longitude } = req.body;
 

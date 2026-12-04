@@ -20,6 +20,14 @@ const init = (httpServer) => {
         },
         transports: ['websocket', 'polling'], // Prioritize WebSocket
         allowEIO3: true,
+        pingInterval: 20000,
+        pingTimeout: 25000,
+        // Replay events missed during a short disconnect (tea-break toast, etc.)
+        // without re-running the per-socket user lookup.
+        connectionStateRecovery: {
+            maxDisconnectionDuration: 90 * 1000,
+            skipMiddlewares: true,
+        },
     });
     // --- END OF FIX ---
 
@@ -144,8 +152,12 @@ const init = (httpServer) => {
                 return next(new Error('Authentication error: Invalid token or user not found'));
             }
 
-            // Set socket user data
-            socket.userId = user._id.toString();
+            // socket.data is restored on connection-state recovery; plain fields are not.
+            socket.data.userId = user._id.toString();
+            socket.data.userRole = user.role;
+            socket.data.fullName = user.fullName;
+            socket.data.userEmail = user.email;
+            socket.userId = socket.data.userId;
             socket.userRole = user.role;
             socket.fullName = user.fullName;
             socket.userEmail = user.email;
@@ -159,7 +171,20 @@ const init = (httpServer) => {
 
     // Connection Handler
     io.on('connection', (socket) => {
-        // Join a personal room for targeted notifications
+        if (socket.data?.userId) {
+            socket.userId = socket.data.userId;
+            socket.userRole = socket.data.userRole;
+            socket.fullName = socket.data.fullName;
+            socket.userEmail = socket.data.userEmail;
+        }
+
+        if (!socket.userId) {
+            socket.disconnect(true);
+            return;
+        }
+
+        // Join a personal room for targeted notifications.
+        // Recovery already restored rooms; joining again is idempotent.
         socket.join(`user_${socket.userId}`);
         
         // Admins also join a general admin room for broadcasts

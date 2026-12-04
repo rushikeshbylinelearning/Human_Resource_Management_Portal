@@ -1,5 +1,6 @@
 // frontend/src/pages/AdminDashboardPage.jsx
 import React, { Suspense, useState, useEffect, useCallback, useMemo, memo, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
 import api from '../api/axios';
 import { useAuth } from '../context/AuthContext';
 import { Alert, Avatar, Button, Tooltip, Snackbar, Chip, Dialog, DialogTitle, DialogContent, Typography, Box, DialogActions, Stack, Skeleton } from '@mui/material';
@@ -186,6 +187,7 @@ const ActivityItem = memo(({ item, onOpenActivityModal }) => {
 
 
 const AdminDashboardPage = () => {
+    const navigate = useNavigate();
     // Get auth state at component level (will be used in useEffect)
     const { user, loading: authLoading } = useAuth();
     const [summary, setSummary] = useState(null);
@@ -200,6 +202,7 @@ const AdminDashboardPage = () => {
     const [selectedCardType, setSelectedCardType] = useState(null);
     const [selectedCardTitle, setSelectedCardTitle] = useState('');
     const [viewLeaveRequestDialog, setViewLeaveRequestDialog] = useState({ open: false, request: null });
+    const [lifecycleOpen, setLifecycleOpen] = useState(false);
 
     // =================================================================
     // NON-BLOCKING: Show skeleton if authStatus is 'unknown' (auth still resolving)
@@ -382,7 +385,8 @@ const AdminDashboardPage = () => {
     }, [user?.id, user?._id, authLoading]);
 
     // Real-time consistency: delta updates on socket events (throttled; minimal API calls).
-    // attendance_log_updated → refetch summary only. leave_* → refetch pending leaves only.
+    // attendance_log_updated → refetch summary (counts, who's in, recent activity).
+    // leave_* → refetch pending leaves and summary (backdated requests live in recent activity).
     useEffect(() => {
         if (!authReady) return;
 
@@ -431,7 +435,10 @@ const AdminDashboardPage = () => {
         };
 
         const onAttendanceEvent = () => scheduleSummaryRefetch();
-        const onLeaveEvent = () => schedulePendingRefetch();
+        const onLeaveEvent = () => {
+            schedulePendingRefetch();
+            scheduleSummaryRefetch();
+        };
 
         socket.on('attendance_log_updated', onAttendanceEvent);
         socket.on('leave_request_updated', onLeaveEvent);
@@ -760,6 +767,14 @@ const AdminDashboardPage = () => {
                                 <button
                                     type="button"
                                     className="quick-link-item"
+                                    onClick={() => setLifecycleOpen(true)}
+                                >
+                                    <HistoryEduIcon />
+                                    <span>Lifecycle</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    className="quick-link-item"
                                     onClick={() => handleCardClick('absent', 'Absent Today')}
                                 >
                                     <PersonOffIcon />
@@ -768,10 +783,6 @@ const AdminDashboardPage = () => {
                                 <a href="/manage-section" className="quick-link-item">
                                     <AccessAlarmIcon />
                                     <span>Settings</span>
-                                </a>
-                                <a href="/admin/leaves" className="quick-link-item">
-                                    <EventBusyIcon />
-                                    <span>Leave Management</span>
                                 </a>
                                 <a 
                                     href="/admin/leaves" 
@@ -803,6 +814,86 @@ const AdminDashboardPage = () => {
                 </div>
             </div>
             
+            <Dialog
+                open={lifecycleOpen}
+                onClose={() => setLifecycleOpen(false)}
+                fullWidth
+                maxWidth="sm"
+                PaperProps={{
+                    sx: {
+                        borderRadius: { xs: '16px 16px 0 0', sm: 3 },
+                        p: { xs: 0, sm: 1 },
+                    },
+                }}
+            >
+                <DialogTitle sx={{ fontWeight: 600, pb: 1, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    Lifecycle
+                    <Button
+                        size="small"
+                        onClick={() => {
+                            setLifecycleOpen(false);
+                            navigate('/probation');
+                        }}
+                    >
+                        Open tracker
+                    </Button>
+                </DialogTitle>
+                <DialogContent>
+                    {summary?.lifecycle ? (
+                        <>
+                            <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1, mb: 2 }}>
+                                {[
+                                    ['Active internships', summary.lifecycle.activeInternships],
+                                    ['Internships completing soon', summary.lifecycle.internshipsCompletingSoon],
+                                    ['Active probation', summary.lifecycle.activeProbation],
+                                    ['Probation completing soon', summary.lifecycle.probationsCompletingSoon],
+                                    ['Pending decisions', summary.lifecycle.pendingDecisions],
+                                    ['Overdue', summary.lifecycle.overdue],
+                                ].map(([label, value]) => (
+                                    <Box key={label} sx={{ border: '1px solid #e8eaed', borderRadius: 1, px: 1.5, py: 1 }}>
+                                        <Typography variant="caption" color="text.secondary">{label}</Typography>
+                                        <Typography sx={{ fontWeight: 700 }}>{value ?? 0}</Typography>
+                                    </Box>
+                                ))}
+                            </Box>
+                            {(summary.lifecycle.upcoming || []).length === 0 ? (
+                                <Typography variant="body2" color="text.secondary">No upcoming lifecycle actions</Typography>
+                            ) : (summary.lifecycle.upcoming || []).map((item) => (
+                                <Button
+                                    key={`${item.tab}-${item.employeeId}`}
+                                    fullWidth
+                                    onClick={() => {
+                                        setLifecycleOpen(false);
+                                        navigate(`/probation?tab=${item.tab}&focus=${item.employeeId}`);
+                                    }}
+                                    sx={{
+                                        justifyContent: 'space-between',
+                                        textTransform: 'none',
+                                        color: 'text.primary',
+                                        borderTop: '1px solid #e8eaed',
+                                        borderRadius: 0,
+                                        py: 1,
+                                    }}
+                                >
+                                    <Box sx={{ textAlign: 'left' }}>
+                                        <Typography variant="body2" sx={{ fontWeight: 600 }}>{item.name}</Typography>
+                                        <Typography variant="caption" color="text.secondary">
+                                            {item.department || '—'} · {item.endDate} · {item.daysLeft}d · {item.hrName}
+                                        </Typography>
+                                    </Box>
+                                    <Typography variant="caption">{item.status}</Typography>
+                                </Button>
+                            ))}
+                        </>
+                    ) : (
+                        <Typography variant="body2" color="text.secondary">Lifecycle summary is not available yet.</Typography>
+                    )}
+                </DialogContent>
+                <DialogActions>
+                    <Button onClick={() => setLifecycleOpen(false)}>Close</Button>
+                </DialogActions>
+            </Dialog>
+
             {selectedActivity && (
                 <Dialog 
                     open={isActivityModalOpen} 

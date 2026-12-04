@@ -1,5 +1,7 @@
 const express = require('express');
 const authenticateToken = require('../middleware/authenticateToken');
+const { requireFinePermission } = require('../middleware/requireFinePermission');
+const requireTeaBreakAdminStop = requireFinePermission('attendance.tea_break.admin.stop');
 const AnnouncementMessage = require('../models/AnnouncementMessage');
 const TeaBreakReturn = require('../models/TeaBreakReturn');
 const User = require('../models/User');
@@ -7,11 +9,11 @@ const { getISTNow } = require('../utils/istTime');
 const { markTeaBreakEnded } = require('../services/teaBreakState');
 const {
   finalizeTeaBreakOnEnd,
-  isEmployeeClockedIn,
+  isUserClockedIn,
   isEmployeeEligibleForTeaBreak,
   computeTeaBreakTiming,
   buildTeaBreakActivePayload,
-  TEA_BREAK_SAFETY_CUTOFF_MS,
+  findActiveTeaBreakAnnouncement,
 } = require('../services/teaBreakService');
 const { emitTeaBreakEnded } = require('../utils/announcementHelpers');
 
@@ -21,18 +23,7 @@ const router = express.Router();
 router.get('/active', authenticateToken, async (req, res) => {
   try {
     const now = getISTNow();
-    const { LUNCH_BREAK_SAFETY_CUTOFF_MS } = require('../services/teaBreakService');
-    const cutoff = new Date(now.getTime() - LUNCH_BREAK_SAFETY_CUTOFF_MS); // Use longer cutoff to catch lunch breaks
-
-    const announcement = await AnnouncementMessage.findOne({
-      isTEABreak: true,
-      teaBreakStartedAt: { $gte: cutoff, $lte: now },
-      teaBreakStoppedAt: null,
-    })
-      .sort({ teaBreakStartedAt: -1 })
-      .select('teaBreakStartedAt teaBreakType sender')
-      .populate('sender', '_id')
-      .lean();
+    const announcement = await findActiveTeaBreakAnnouncement(now);
 
     if (!announcement?.teaBreakStartedAt) {
       return res.json({ active: false });
@@ -46,7 +37,7 @@ router.get('/active', authenticateToken, async (req, res) => {
 
     const isAdminOrHr = ['Admin', 'HR'].includes(req.user.role);
     if (!isAdminOrHr) {
-      const clockedIn = await isEmployeeClockedIn(req.user.userId);
+      const clockedIn = await isUserClockedIn(req.user.userId);
       if (!clockedIn) {
         return res.json({ active: false, reason: 'not_clocked_in' });
       }
@@ -138,7 +129,7 @@ router.post('/end', authenticateToken, async (req, res) => {
 });
 
 // Admin/HR: stop tea break for everyone (announcements-initiated break)
-router.post('/stop', authenticateToken, async (req, res) => {
+router.post('/stop', authenticateToken, requireTeaBreakAdminStop, async (req, res) => {
   try {
     if (!['Admin', 'HR'].includes(req.user.role)) {
       return res.status(403).json({ message: 'Only Admin/HR can stop tea breaks' });

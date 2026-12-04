@@ -1,18 +1,26 @@
 // backend/middleware/requireAdminOrHr.js
-// Shared Admin/HR role-check middleware.
-// Used at router-mount level in server.js and in route files that need it.
-// Requires authenticateToken to have run first (req.user must be populated).
+// Shared Admin/HR role-check middleware (legacy).
+// Phase 1: honors RBAC_ENFORCE false|shadow|true via AuthorizationService.
+// Requires authenticateToken (or equivalent) to have populated req.user.
 
 const User = require('../models/User');
+const AuthorizationService = require('../services/AuthorizationService');
+
+/** Permissions that historically corresponded to Admin|HR staff access. */
+const LEGACY_ADMIN_HR_HINT_PERMISSIONS = [
+    'employee.view',
+    'leave.org.view',
+    'attendance.summary.others.view',
+    'probation.view',
+    'attendance.admin.dashboard.view',
+];
 
 const isAdminOrHr = async (req, res, next) => {
-    // Check if req.user exists (authenticateToken must run first)
     if (!req.user) {
         console.error('[isAdminOrHr] req.user is missing - authentication may have failed');
         return res.status(401).json({ error: 'Authentication required. Please log in again.' });
     }
 
-    // Prefer role from JWT payload; fallback to DB only when the claim is absent
     let userRole = req.user.role;
 
     if (!userRole && req.user.userId) {
@@ -21,13 +29,48 @@ const isAdminOrHr = async (req, res, next) => {
             if (dbUser && dbUser.role) {
                 userRole = dbUser.role;
                 req.user.role = userRole;
-                if (process.env.NODE_ENV !== 'production') {
-                    console.log('[isAdminOrHr] Fetched role from database:', userRole);
-                }
             }
         } catch (error) {
             console.error('[isAdminOrHr] Error fetching user role from database:', error);
         }
+    }
+
+    const mode = AuthorizationService.getEnforceMode();
+    const userId = req.user.userId || req.user._id;
+
+    const legacyAllowed = Boolean(userRole && ['Admin', 'HR'].includes(String(userRole).trim()));
+
+    if (mode === 'true') {
+        try {
+            if (!userId) {
+                return res.status(401).json({ error: 'Authentication required. Please log in again.' });
+            }
+            const { permissions } = await AuthorizationService.getEffectivePermissions(userId);
+            const allowed = AuthorizationService.canAny(permissions, LEGACY_ADMIN_HR_HINT_PERMISSIONS);
+            if (!allowed) {
+                return res.status(403).json({
+                    error: 'Access forbidden: insufficient permissions.',
+                    code: 'FORBIDDEN_PERMISSION',
+                    required: LEGACY_ADMIN_HR_HINT_PERMISSIONS,
+                });
+            }
+            return next();
+        } catch (error) {
+            const status = error.status || 503;
+            return res.status(status).json({
+                error: error.message || 'Authorization unavailable.',
+                code: error.code || 'AUTHZ_UNAVAILABLE',
+            });
+        }
+    }
+
+    if (mode === 'shadow' && userId) {
+        AuthorizationService.shadowCompare({
+            userId,
+            permissionKey: 'employee.view',
+            legacyAllowed,
+            context: `requireAdminOrHr ${req.method} ${req.originalUrl || req.url}`,
+        }).catch(() => {});
     }
 
     if (!userRole) {

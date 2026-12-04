@@ -42,9 +42,9 @@ const countryCodes = [
     { code: '+63', country: 'Philippines', flag: '🇵🇭' }
 ];
 
-const CountryCodeSelector = ({ value, onChange, label = 'Country Code', sx = {} }) => {
+const CountryCodeSelector = ({ value, onChange, label = 'Country Code', sx = {}, disabled = false }) => {
     return (
-        <FormControl fullWidth sx={{ minWidth: 140, ...sx }}>
+        <FormControl fullWidth sx={{ minWidth: 140, ...sx }} disabled={disabled}>
             <InputLabel id="country-code-label">{label}</InputLabel>
             <Select
                 labelId="country-code-label"
@@ -52,6 +52,7 @@ const CountryCodeSelector = ({ value, onChange, label = 'Country Code', sx = {} 
                 value={value || '+91'}
                 label={label}
                 onChange={onChange}
+                disabled={disabled}
                 sx={{
                     borderRadius: '12px',
                     '& .MuiOutlinedInput-notchedOutline': {

@@ -4,6 +4,9 @@ const express = require('express');
 const router = express.Router();
 const mongoose = require('mongoose');
 const authenticateToken = require('../middleware/authenticateToken');
+const { requireFinePermission } = require('../middleware/requireFinePermission');
+const requireNotificationsActivityView = requireFinePermission('notifications.activity.view');
+const requireNotificationsAdminClear = requireFinePermission('notifications.admin.clear');
 const NewNotification = require('../models/NewNotification');
 const User = require('../models/User');
 
@@ -116,7 +119,7 @@ const userCanAccessNotification = async (notification, reqUser) => {
 };
 
 // Admin Activity Log Route
-router.get('/activity-log', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.get('/activity-log', [authenticateToken, isAdminOrHr, requireNotificationsActivityView], async (req, res) => {
     try {
         const page = parseInt(req.query.page, 10) || 1;
         const limit = parseInt(req.query.limit, 10) || 25;
@@ -250,7 +253,7 @@ router.delete('/user/clear-mine', authenticateToken, async (req, res) => {
 
 
 // **FIX**: Admin clears ALL activity logs from the system (more specific path)
-router.delete('/admin/clear-all', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.delete('/admin/clear-all', [authenticateToken, isAdminOrHr, requireNotificationsAdminClear], async (req, res) => {
     try {
         // This targets ALL notifications meant for admins. For a full system wipe, use {}.
         const result = await NewNotification.deleteMany({ recipientType: { $in: ['admin', 'both'] } });
@@ -262,7 +265,7 @@ router.delete('/admin/clear-all', [authenticateToken, isAdminOrHr], async (req, 
 });
 
 // GET /api/newNotifications/activity-logs/download - Download all activity logs
-router.get('/activity-logs/download', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.get('/activity-logs/download', [authenticateToken, isAdminOrHr, requireNotificationsActivityView], async (req, res) => {
     try {
         console.log('Activity logs download endpoint hit:', req.query);
         const { startDate, endDate, format = 'json' } = req.query;

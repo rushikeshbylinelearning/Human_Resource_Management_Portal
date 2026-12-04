@@ -11,6 +11,7 @@ import OnboardingOrchestrator from './onboarding/OnboardingOrchestrator';
 import { useAuth } from '../context/AuthContext';
 import { lazyWithRetry } from '../utils/lazyWithRetry';
 import HRQueryChatLauncher from './HRQueryChatLauncher';
+import TenureReviewPrompt from './TenureReviewPrompt';
 import '../styles/MainLayout.css';
 import '../styles/AdminResponsive.css';
 
@@ -30,7 +31,7 @@ const MainLayout = () => {
 
     const { fetchNotifications } = useNewNotifications();
     const { user } = useAuth();
-    const isAdminView = ['Admin', 'HR', 'Manager'].includes(user?.role);
+    const isAdminView = ['Admin', 'HR'].includes(user?.role);
 
     useEffect(() => {
         setIsMobileSidebarOpen(false);
@@ -158,6 +159,7 @@ const MainLayout = () => {
                     />
                 )}
                 {user && user.role !== 'Operations' && <HRQueryChatLauncher />}
+                <TenureReviewPrompt />
                 <NotificationPermissionPrompt 
                     onPermissionChange={handleNotificationPermissionChange}
                 />

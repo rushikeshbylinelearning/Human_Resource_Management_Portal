@@ -11,6 +11,7 @@ const analyticsController = require('../controllers/analyticsController');
 const employeeAnalyticsController = require('../controllers/employeeAnalyticsController');
 const analyticsExportController = require('../controllers/analyticsExportController');
 const authenticateToken = require('../middleware/authenticateToken');
+const { requireFinePermission } = require('../middleware/requireFinePermission');
 
 /**
  * Middleware to check if user has analytics access
@@ -52,6 +53,7 @@ router.get(
     '/attendance',
     authenticateToken,
     requireAnalyticsAccess,
+    requireFinePermission('analytics.view'),
     analyticsController.getAttendanceAnalytics
 );
 
@@ -69,6 +71,7 @@ router.get(
     '/employee/:employeeId',
     authenticateToken,
     requireAnalyticsAccess,
+    requireFinePermission('analytics.view'),
     employeeAnalyticsController.getEmployeeDetailedAnalytics
 );
 
@@ -87,6 +90,7 @@ router.get(
     '/export/employee/:employeeId',
     authenticateToken,
     requireAnalyticsAccess,
+    requireFinePermission('analytics.export'),
     analyticsExportController.exportEmployeeAnalytics
 );
 
@@ -108,6 +112,7 @@ router.post(
         }
         next();
     },
+    requireFinePermission('analytics.cache.manage'),
     analyticsController.clearAnalyticsCache
 );
 
@@ -129,6 +134,7 @@ router.get(
         }
         next();
     },
+    requireFinePermission('analytics.cache.manage'),
     analyticsController.getCacheStats
 );
 

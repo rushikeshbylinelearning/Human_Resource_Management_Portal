@@ -13,6 +13,7 @@ const router = express.Router();
 const Policy = require('../models/Policy');
 const AnonymousFeedback = require('../models/AnonymousFeedback');
 const authenticateToken = require('../middleware/authenticateToken');
+const { requireFinePermission } = require('../middleware/requireFinePermission');
 const uploadPolicyGridFS = require('../middleware/uploadPolicyGridFS');
 const NewNotificationService = require('../services/NewNotificationService');
 const User = require('../models/User');
@@ -175,8 +176,16 @@ router.get('/:id/file', authenticateToken, async (req, res) => {
     }
 });
 
+// Phase 0: reject non-Admin before GridFS upload runs (avoids orphan files)
+const requireAdminForPolicyWrite = (req, res, next) => {
+    if (req.user?.role !== 'Admin') {
+        return res.status(403).json({ error: 'Only admins can upload or replace policies' });
+    }
+    next();
+};
+
 // Upload new policy (Admin only)
-router.post('/upload', authenticateToken, uploadPolicyGridFS, async (req, res) => {
+router.post('/upload', authenticateToken, requireAdminForPolicyWrite, requireFinePermission('policies.manage'), uploadPolicyGridFS, async (req, res) => {
     try {
         if (!req.policyUpload) {
             return res.status(400).json({ error: 'File upload failed' });
@@ -279,7 +288,7 @@ router.post('/upload', authenticateToken, uploadPolicyGridFS, async (req, res) =
 });
 
 // Replace policy (Admin only)
-router.post('/:id/replace', authenticateToken, uploadPolicyGridFS, async (req, res) => {
+router.post('/:id/replace', authenticateToken, requireAdminForPolicyWrite, requireFinePermission('policies.manage'), uploadPolicyGridFS, async (req, res) => {
     try {
         if (!req.policyUpload) {
             return res.status(400).json({ error: 'File upload failed' });
@@ -389,7 +398,7 @@ router.post('/:id/replace', authenticateToken, uploadPolicyGridFS, async (req, r
 });
 
 // Delete policy (Admin only)
-router.delete('/:id', authenticateToken, async (req, res) => {
+router.delete('/:id', authenticateToken, requireFinePermission('policies.manage'), async (req, res) => {
     try {
         if (req.user.role !== 'Admin') {
             return res.status(403).json({ error: 'Only admins can delete policies' });
@@ -458,7 +467,7 @@ router.post('/anonymous-feedback', async (req, res) => {
 });
 
 // Get all anonymous feedback (Admin only)
-router.get('/anonymous-feedback', authenticateToken, async (req, res) => {
+router.get('/anonymous-feedback', authenticateToken, requireFinePermission('policies.feedback.admin'), async (req, res) => {
     try {
         if (req.user.role !== 'Admin') {
             return res.status(403).json({ error: 'Only admins can view feedback' });
@@ -477,7 +486,7 @@ router.get('/anonymous-feedback', authenticateToken, async (req, res) => {
 });
 
 // Delete anonymous feedback (Admin only)
-router.delete('/anonymous-feedback/:id', authenticateToken, async (req, res) => {
+router.delete('/anonymous-feedback/:id', authenticateToken, requireFinePermission('policies.feedback.admin'), async (req, res) => {
     try {
         if (req.user.role !== 'Admin') {
             return res.status(403).json({ error: 'Only admins can delete feedback' });

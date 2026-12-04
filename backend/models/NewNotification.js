@@ -24,6 +24,10 @@ const newNotificationSchema = new mongoose.Schema({
             'onboarding_welcome', 'onboarding_policy_pending', 'onboarding_tour_pending', 'onboarding_profile_pending', 'onboarding_deadline_reminder', 'onboarding_completed', 'onboarding_overdue', 
             'employee_document_assigned', 'employee_document_pending_hr', 
             'employment_status_changed', 
+            'internship_ending_soon', 'internship_completion_due', 'internship_overdue',
+            'probation_ending_soon', 'probation_completion_due', 'probation_overdue',
+            'probation_confirmation_welcome',
+            'tenure_review_due', 'internship_completed_congrats', 'tenure_extended', 'tenure_pending_employee',
             'hr_query_new', 'hr_query_response', 'hr_query_status_changed',
             'it_ticket_created', 'it_ticket_status', 'it_ticket_assigned', 'it_ticket_priority', 'it_ticket_comment', 'it_ticket_cancelled'
         ], 
@@ -60,6 +64,8 @@ const newNotificationSchema = new mongoose.Schema({
     
     // Additional metadata for notification routing and context
     metadata: { type: mongoose.Schema.Types.Mixed },
+    // Set only for lifecycle reminders. Sparse unique index stops duplicate sends across restarts and instances.
+    dedupeKey: { type: String },
     
     // Metadata
     priority: { type: String, enum: ['low', 'medium', 'high'], default: 'medium' },
@@ -67,7 +73,19 @@ const newNotificationSchema = new mongoose.Schema({
     
     // System notification fields
     isSystemNotification: { type: Boolean, default: false },
-    targetRoles: [{ type: String, enum: ['Admin', 'HR', 'Employee', 'Intern', 'Operations'] }],
+    targetRoles: [{
+      type: String,
+      enum: [
+        'Admin',
+        'HR',
+        'Employee',
+        'Intern',
+        'Operations Intern',
+        'Management Intern',
+        'HR Intern',
+        'Operations',
+      ],
+    }],
     
     // Timestamps
     createdAt: { type: Date, default: Date.now, index: true },
@@ -81,6 +99,7 @@ const newNotificationSchema = new mongoose.Schema({
 // Indexes for better performance
 newNotificationSchema.index({ userId: 1, read: 1, createdAt: -1 });
 newNotificationSchema.index({ recipientType: 1, read: 1, createdAt: -1 });
+newNotificationSchema.index({ dedupeKey: 1 }, { unique: true, sparse: true });
 
 // --- REMOVED pre('save') hook ---
 // The ID generation logic is now moved to the service layer for reliability.
@@ -106,6 +125,10 @@ newNotificationSchema.pre('save', function(next) {
         'onboarding_welcome', 'onboarding_policy_pending', 'onboarding_tour_pending', 'onboarding_profile_pending', 'onboarding_deadline_reminder', 'onboarding_completed', 'onboarding_overdue', 
         'employee_document_assigned', 'employee_document_pending_hr', 
         'employment_status_changed', 
+        'internship_ending_soon', 'internship_completion_due', 'internship_overdue',
+        'probation_ending_soon', 'probation_completion_due', 'probation_overdue',
+        'probation_confirmation_welcome',
+        'tenure_review_due', 'internship_completed_congrats', 'tenure_extended', 'tenure_pending_employee',
         'hr_query_new', 'hr_query_response', 'hr_query_status_changed',
         'it_ticket_created', 'it_ticket_status', 'it_ticket_assigned', 'it_ticket_priority', 'it_ticket_comment', 'it_ticket_cancelled'
     ];

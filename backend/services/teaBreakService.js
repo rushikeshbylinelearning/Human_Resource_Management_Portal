@@ -96,41 +96,116 @@ async function autoDismissTeaBreakIfIneligible(employeeId) {
 /**
  * Employees with an open attendance session today (checked in, not clocked out).
  * Uses exactly 2 queries regardless of employee count (batched, no N+1).
+ * Concurrent callers share one in-flight query so a tea-break start does not
+ * scan today's attendance once per connected user.
  */
-async function getClockedInEmployeeIds() {
-  const today = getISTDateString();
+let clockedInLookup = null;
 
-  // Query 1: all today's logs that are clocked in but not clocked out
-  const logs = await AttendanceLog.find({
+async function getClockedInEmployeeIds() {
+  if (clockedInLookup) return clockedInLookup;
+
+  clockedInLookup = (async () => {
+    const today = getISTDateString();
+
+    const logs = await AttendanceLog.find({
+      attendanceDate: today,
+      clockInTime: { $ne: null },
+      clockOutTime: null,
+    })
+      .select('_id user')
+      .lean();
+
+    if (logs.length === 0) return [];
+
+    const logIds = logs.map((l) => l._id);
+    const activeSessions = await AttendanceSession.find({
+      attendanceLog: { $in: logIds },
+      endTime: null,
+    })
+      .select('attendanceLog')
+      .lean();
+
+    const activeLogIdSet = new Set(activeSessions.map((s) => String(s.attendanceLog)));
+
+    return logs
+      .filter((l) => activeLogIdSet.has(String(l._id)))
+      .map((l) => String(l.user));
+  })().finally(() => {
+    clockedInLookup = null;
+  });
+
+  return clockedInLookup;
+}
+
+/**
+ * One employee's open session. Used by GET /tea-break/active so 60 dashboards
+ * do not each scan the whole floor.
+ */
+async function isUserClockedIn(employeeId, today = getISTDateString()) {
+  const log = await AttendanceLog.findOne({
+    user: employeeId,
     attendanceDate: today,
     clockInTime: { $ne: null },
     clockOutTime: null,
   })
-    .select('_id user')
+    .select('_id')
     .lean();
+  if (!log) return false;
 
-  if (logs.length === 0) return [];
-
-  const logIds = logs.map((l) => l._id);
-
-  // Query 2: find which of those logs have an open session (single batched query)
-  const activeSessions = await AttendanceSession.find({
-    attendanceLog: { $in: logIds },
+  const openSession = await AttendanceSession.exists({
+    attendanceLog: log._id,
     endTime: null,
-  })
-    .select('attendanceLog')
-    .lean();
-
-  const activeLogIdSet = new Set(activeSessions.map((s) => String(s.attendanceLog)));
-
-  return logs
-    .filter((l) => activeLogIdSet.has(String(l._id)))
-    .map((l) => String(l.user));
+  });
+  return !!openSession;
 }
 
 async function isEmployeeClockedIn(employeeId) {
-  const ids = await getClockedInEmployeeIds();
-  return ids.includes(String(employeeId));
+  return isUserClockedIn(employeeId);
+}
+
+const ACTIVE_TEA_BREAK_CACHE_MS = 4000;
+let activeTeaBreakCache = { expiresAt: 0, doc: null };
+let activeTeaBreakLookup = null;
+
+function invalidateActiveTeaBreakCache() {
+  activeTeaBreakCache = { expiresAt: 0, doc: null };
+}
+
+/**
+ * Latest unstopped tea/lunch break inside the safety window.
+ * Positive results are shared for a few seconds so a floor-wide refresh
+ * does not repeat the same announcement query.
+ */
+async function findActiveTeaBreakAnnouncement(now = getISTNow()) {
+  if (activeTeaBreakCache.doc && Date.now() < activeTeaBreakCache.expiresAt && !activeTeaBreakCache.doc.teaBreakStoppedAt) {
+    return activeTeaBreakCache.doc;
+  }
+  if (activeTeaBreakLookup) return activeTeaBreakLookup;
+
+  activeTeaBreakLookup = (async () => {
+    const AnnouncementMessage = require('../models/AnnouncementMessage');
+    const cutoff = new Date(now.getTime() - LUNCH_BREAK_SAFETY_CUTOFF_MS);
+    const announcement = await AnnouncementMessage.findOne({
+      isTEABreak: true,
+      teaBreakStartedAt: { $gte: cutoff, $lte: now },
+      teaBreakStoppedAt: null,
+    })
+      .sort({ teaBreakStartedAt: -1 })
+      .select('teaBreakStartedAt teaBreakType sender teaBreakStoppedAt')
+      .populate('sender', '_id')
+      .lean();
+
+    if (announcement) {
+      activeTeaBreakCache = { expiresAt: Date.now() + ACTIVE_TEA_BREAK_CACHE_MS, doc: announcement };
+    } else {
+      invalidateActiveTeaBreakCache();
+    }
+    return announcement;
+  })().finally(() => {
+    activeTeaBreakLookup = null;
+  });
+
+  return activeTeaBreakLookup;
 }
 
 /**
@@ -531,7 +606,10 @@ module.exports = {
   getEmployeeFirstCheckInTime,
   teaBreakReason,
   getClockedInEmployeeIds,
+  isUserClockedIn,
   isEmployeeClockedIn,
+  findActiveTeaBreakAnnouncement,
+  invalidateActiveTeaBreakCache,
   buildTeaBreakAttendanceContext,
   countTeaBreakOpenUsers,
   classifyTeaBreakOpenUsers,

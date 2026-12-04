@@ -13,6 +13,10 @@ class NewNotificationService {
             verboseLog('[SVC] Notification created in DB. ID:', notification.id);
             return notification;
         } catch (error) {
+            if (error && error.code === 11000 && notificationData.dedupeKey) {
+                verboseLog('[SVC] Duplicate lifecycle notification skipped:', notificationData.dedupeKey);
+                return null;
+            }
             // Handle Mongoose validation errors (enum validation failures)
             if (error.name === 'ValidationError') {
                 const validationMessages = Object.values(error.errors).map(err => err.message).join('; ');
@@ -44,6 +48,7 @@ class NewNotificationService {
     static async createAndEmitNotification(notificationData) {
         try {
             const notification = await this.createNotification(notificationData);
+            if (!notification) return null;
             this.emitNotification(notification);
             return notification;
         } catch (error) {
@@ -350,10 +355,10 @@ class NewNotificationService {
         }, userId);
     }
 
-    static async notifyTeaBreakStarted(employeeId, teaBreakType, announcementId, initiatedByUserId = null) {
+    static teaBreakStartedPayload(employeeId, teaBreakType, announcementId, initiatedByUserId = null) {
         const label = teaBreakType === 'evening' ? 'Evening' : 'Morning';
         const message = `${label} tea break — 10 minutes starting now.`;
-        await this.createAndEmitNotification({
+        return {
             userId: employeeId,
             userName: 'System',
             message,
@@ -369,7 +374,48 @@ class NewNotificationService {
                 initiatedByUserId: initiatedByUserId ? String(initiatedByUserId) : null,
             },
             navigationData: { page: 'dashboard' },
-        });
+        };
+    }
+
+    static async notifyTeaBreakStarted(employeeId, teaBreakType, announcementId, initiatedByUserId = null) {
+        await this.createAndEmitNotification(
+            this.teaBreakStartedPayload(employeeId, teaBreakType, announcementId, initiatedByUserId)
+        );
+    }
+
+    /**
+     * One insert for the whole floor, then a socket emit per recipient.
+     * Avoids 60 separate notification writes at the moment every dashboard is also loading.
+     */
+    static async notifyTeaBreakStartedMany(employeeIds, teaBreakType, announcementId, initiatedByUserId = null) {
+        const ids = [...new Set((employeeIds || []).map((id) => String(id)).filter(Boolean))];
+        if (ids.length === 0) return [];
+
+        const now = Date.now();
+        const docs = ids.map((employeeId, index) => ({
+            ...this.teaBreakStartedPayload(employeeId, teaBreakType, announcementId, initiatedByUserId),
+            id: `notif_${now}_${index}_${Math.random().toString(36).slice(2, 10)}`,
+        }));
+
+        let created;
+        try {
+            created = await NewNotification.insertMany(docs, { ordered: false });
+        } catch (error) {
+            console.error('[SVC] Batch tea-break insert failed, falling back per user:', error.message);
+            const results = await Promise.allSettled(
+                ids.map((employeeId) => this.notifyTeaBreakStarted(employeeId, teaBreakType, announcementId, initiatedByUserId))
+            );
+            return results.filter((result) => result.status === 'fulfilled').map((result) => result.value);
+        }
+
+        const io = getIO();
+        if (io) {
+            for (const notification of created) {
+                const plain = typeof notification.toObject === 'function' ? notification.toObject() : notification;
+                io.to(`user_${plain.userId}`).emit('new_notification', plain);
+            }
+        }
+        return created;
     }
 
     static async notifyTeaBreakEnded(employeeId, employeeName, announcementId, overrunMinutes = 0) {

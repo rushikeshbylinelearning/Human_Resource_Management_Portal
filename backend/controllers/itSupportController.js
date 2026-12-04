@@ -404,6 +404,7 @@ const exportITTicketsToExcel = async (req, res) => {
             { header: 'Assigned To', key: 'assignedTo', width: 20 },
             { header: 'Location', key: 'location', width: 20 },
             { header: 'Created At', key: 'createdAt', width: 18 },
+            { header: 'Updated By', key: 'updatedBy', width: 20 },
             { header: 'Updated At', key: 'updatedAt', width: 18 },
             { header: 'Resolved At', key: 'resolvedAt', width: 18 },
             { header: 'Resolution Notes', key: 'resolutionNotes', width: 30 },
@@ -436,6 +437,7 @@ const exportITTicketsToExcel = async (req, res) => {
                 status: ticket.status || '',
                 assignedTo: ticket.assignedToName || '—',
                 location: ticket.location || '—',
+                updatedBy: ticket.lastUpdatedByName || '—',
                 createdAt: ticket.createdAt ? formatISTDate(ticket.createdAt, { 
                     day: '2-digit', 
                     month: 'short', 

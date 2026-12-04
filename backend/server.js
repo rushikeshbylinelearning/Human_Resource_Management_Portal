@@ -72,6 +72,7 @@ const newNotificationRoutes = require('./routes/newNotifications');
 const resourceRequestRoutes = require('./routes/resourceRequests');
 const officeLocationRoutes = require('./routes/officeLocations');
 const manageRoutes = require('./routes/manage');
+const rolesRoutes = require('./routes/roles');
 const payrollRoutes = require('./routes/payrollRoutes');
 const probationRoutes = require('./routes/probation');
 const analyticsRoutes = require('./routes/analytics');
@@ -201,30 +202,27 @@ const staticOptions = {
     lastModified: true,
 };
 
-// Medical certificates via GridFS
-app.get('/medical-certificates/:fileId', (req, res, next) => {
-    const id = req.params.fileId;
-    if (/^[a-fA-F0-9]{24}$/.test(id) && mongoose.connection.readyState === 1) {
-        const { GridFSBucket } = require('mongodb');
-        const { ObjectId } = require('mongodb');
-        const bucket = new GridFSBucket(mongoose.connection.db, { bucketName: 'medicalCertificates' });
-        const downStream = bucket.openDownloadStream(new ObjectId(id));
-        downStream.on('data', (chunk) => res.write(chunk));
-        downStream.on('end', () => res.end());
-        downStream.on('error', () => {
-            if (!res.headersSent) res.status(404).json({ error: 'File not found' });
-        });
-        return;
-    }
-    next();
+// Phase 0: medical certificates are no longer publicly downloadable.
+// Use authenticated GET /api/leaves/medical-certificates/:fileId instead.
+// Keep legacy path as an explicit 401 so old bookmarks do not leak files.
+app.get('/medical-certificates/:fileId', (req, res) => {
+    return res.status(401).json({
+        error: 'Authentication required to access medical certificates.',
+        code: 'MEDICAL_CERT_AUTH_REQUIRED',
+        path: `/api/leaves/medical-certificates/${req.params.fileId}`,
+    });
 });
-app.use('/medical-certificates', express.static(path.join(__dirname, 'uploads/medical-certificates'), staticOptions));
+app.use('/medical-certificates', (req, res) => {
+    return res.status(401).json({
+        error: 'Authentication required to access medical certificates.',
+        code: 'MEDICAL_CERT_AUTH_REQUIRED',
+    });
+});
 app.use('/public', express.static(path.join(__dirname, 'public'), staticOptions));
 
 // Static-404 guard (before auth)
 app.use((req, res, next) => {
-  if (req.path.startsWith('/medical-certificates/') ||
-      req.path.startsWith('/public/') ||
+  if (req.path.startsWith('/public/') ||
       req.path.startsWith('/policies/')) {
     return res.status(404).json({ error: 'File not found' });
   }
@@ -274,6 +272,7 @@ app.use('/api/admin/settings', settingsRoutes);
 app.use('/api/admin/reports', reportsRoutes);
 app.use('/api/admin/office-locations', officeLocationRoutes);
 app.use('/api/admin/manage', manageRoutes);
+app.use('/api/roles', rolesRoutes);
 app.use('/api/probation', probationRoutes);
 app.use('/api/analytics', analyticsRoutes);
 app.use('/api/admin', adminRoutes);

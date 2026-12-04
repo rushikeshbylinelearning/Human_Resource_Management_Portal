@@ -44,8 +44,13 @@ const AnnouncementHub = ({ onClose, initialTab = "feed", initialAnnouncementId =
     <div className="announcement-hub">
       <div className="announcement-hub-header">
         <div className="announcement-hub-title">
-          <Megaphone size={20} />
-          Company Announcements
+          <span className="announcement-hub-mark" aria-hidden="true">
+            <Megaphone size={16} />
+          </span>
+          <span className="announcement-hub-title-copy">
+            <strong>Company Announcements</strong>
+            <em>Newest posts first</em>
+          </span>
         </div>
         <button
           type="button"

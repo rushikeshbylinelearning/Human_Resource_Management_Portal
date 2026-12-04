@@ -5,6 +5,7 @@ const EmployeeDocument = require('../models/EmployeeDocument');
 const Setting = require('../models/Setting');
 const NewNotificationService = require('../services/NewNotificationService');
 const cacheService = require('../services/cacheService');
+const { confirmEmployee } = require('../services/employmentLifecycleService');
 const { getPolicyBucket } = require('../db');
 
 const DOCUMENT_TYPES_KEY = 'employeeDocumentTypes';
@@ -100,20 +101,6 @@ async function notifyEmployeeDocumentAssigned(employee, doc) {
             documentType: doc.documentType,
             requiresAcknowledgment: doc.requiresAcknowledgment,
         },
-    });
-}
-
-async function notifyEmploymentStatusChanged(employee, previousStatus, newStatus) {
-    await NewNotificationService.createAndEmitNotification({
-        message: `Your employment status has been updated to ${newStatus}.`,
-        type: 'employment_status_changed',
-        userId: employee._id,
-        userName: employee.fullName,
-        recipientType: 'user',
-        category: 'system',
-        priority: 'high',
-        navigationData: { page: 'profile', params: { section: 'documents' } },
-        metadata: { previousStatus, newStatus },
     });
 }
 
@@ -675,76 +662,18 @@ exports.changeEmploymentStatus = async (req, res) => {
         if (!employmentStatus || employmentStatus !== 'Permanent') {
             return res.status(400).json({ error: 'Only change to Permanent is supported via this action.' });
         }
-        if (!effectiveDate) {
-            return res.status(400).json({ error: 'effectiveDate is required.' });
-        }
 
-        const user = await User.findById(userId);
-        if (!user) return res.status(404).json({ error: 'Employee not found.' });
-
-        const admin = await User.findById(req.user.userId).select('fullName').lean();
-        const previousStatus = user.employmentStatus;
-        const effective = new Date(effectiveDate);
-
-        user.employmentStatus = 'Permanent';
-        user.probationStatus = 'Permanent';
-        user.confirmationDate = effective;
-        await user.save();
-        cacheService.invalidateUser(user._id.toString());
-
-        let linkedDoc = null;
-        if (documentId) {
-            linkedDoc = await EmployeeDocument.findOne({
-                _id: documentId,
-                employeeId: user._id,
-            });
-        }
-
-        const auditDoc = await EmployeeDocument.create({
-            employeeId: user._id,
-            employeeName: user.fullName,
-            employeeCode: user.employeeCode,
-            department: user.department || '',
-            employmentStatus: 'Permanent',
-            documentType: 'employment_status_change',
-            documentTypeLabel: 'Employment Status Change',
-            fileRef: linkedDoc?.fileRef || null,
-            fileName: linkedDoc?.fileName || '',
-            assignedBy: req.user.userId,
-            assignedByName: admin?.fullName || 'Admin',
-            assignedAt: effective,
-            method: 'manual',
-            requiresAcknowledgment: false,
-            note: note || '',
-            status: 'acknowledged',
-            statusChangeMeta: {
-                previousStatus,
-                newStatus: 'Permanent',
-                effectiveDate: effective,
-                approverId: req.user.userId,
-                approverName: admin?.fullName || 'Admin',
-            },
-            timeline: [{
-                event: 'status_changed',
-                timestamp: new Date(),
-                notes: `Status changed from ${previousStatus} to Permanent by ${admin?.fullName || 'Admin'}`,
-                performedBy: admin?.fullName || 'Admin',
-            }],
+        const result = await confirmEmployee({
+            userId,
+            effectiveDate,
+            note,
+            documentId,
+            actorId: req.user.userId,
         });
-
-        await notifyEmploymentStatusChanged(user, previousStatus, 'Permanent');
-
-        res.json({
-            message: 'Employment status updated.',
-            user: {
-                _id: user._id,
-                employmentStatus: user.employmentStatus,
-                confirmationDate: user.confirmationDate,
-            },
-            auditRecord: auditDoc,
-        });
+        if (result?.user?._id) cacheService.invalidateUser(result.user._id.toString());
+        res.json(result);
     } catch (err) {
         console.error('[EmployeeDoc] changeEmploymentStatus error:', err);
-        res.status(500).json({ error: 'Failed to change employment status.' });
+        res.status(err.statusCode || 500).json({ error: err.statusCode ? err.message : 'Failed to change employment status.' });
     }
 };

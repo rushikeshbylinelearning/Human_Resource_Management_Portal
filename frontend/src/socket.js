@@ -41,7 +41,9 @@ const socket = io(URL, {
     reconnectionDelay: 1000,
     reconnectionDelayMax: 15000,
     upgrade: true,
-    rememberUpgrade: false,
+    // Stay on the transport that already worked so 60 reconnects do not
+    // each probe polling again.
+    rememberUpgrade: true,
     withCredentials: true,
     closeOnBeforeunload: false,
 });

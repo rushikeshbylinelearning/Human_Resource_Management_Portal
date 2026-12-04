@@ -8,8 +8,13 @@ const mongoose = require('mongoose');
 
 const authenticateToken = require('../../middleware/authenticateToken');
 const isAdminOrHr = require('../../middleware/requireAdminOrHr');
+const { requireFinePermission } = require('../../middleware/requireFinePermission');
 const { invalidateAnalyticsCache, invalidateCacheForDate } = require('../../middleware/analyticsCacheInvalidation');
 const requireBulkAttendanceActionsAccess = require('../../middleware/requireBulkAttendanceActionsAccess');
+
+// Phase 2: HR may view others' attendance; mutations require explicit edit permission
+const requireAttendanceOthersEdit = requireFinePermission('attendance.summary.others.edit');
+const requireAttendanceOthersView = requireFinePermission('attendance.summary.others.view');
 
 const User = require('../../models/User');
 const AttendanceLog = require('../../models/AttendanceLog');
@@ -30,7 +35,7 @@ const {
 
 // PATCH /api/admin/attendance/toggle-status
 // Toggle attendance status (late/half-day) for an employee on a specific date
-router.patch('/attendance/toggle-status', [authenticateToken, isAdminOrHr, invalidateCacheForDate], async (req, res) => {
+router.patch('/attendance/toggle-status', [authenticateToken, isAdminOrHr, requireAttendanceOthersEdit, invalidateCacheForDate], async (req, res) => {
     try {
         const { employeeId, attendanceDate, statusType, newStatus } = req.body;
 
@@ -188,7 +193,7 @@ router.patch('/attendance/toggle-status', [authenticateToken, isAdminOrHr, inval
 
 // GET /api/admin/attendance/employee/:employeeId
 // Get attendance data for a specific employee for attendance resolution
-router.get('/attendance/employee/:employeeId', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.get('/attendance/employee/:employeeId', [authenticateToken, isAdminOrHr, requireAttendanceOthersView], async (req, res) => {
     try {
         const { employeeId } = req.params;
         const { startDate, endDate } = req.query;
@@ -308,7 +313,7 @@ router.get('/attendance/employee/:employeeId', [authenticateToken, isAdminOrHr],
     }
 });
 
-router.get('/attendance/user/:userId', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.get('/attendance/user/:userId', [authenticateToken, isAdminOrHr, requireAttendanceOthersView], async (req, res) => {
     try {
         const { userId } = req.params;
         const { startDate, endDate } = req.query;
@@ -362,7 +367,7 @@ router.get('/attendance/user/:userId', [authenticateToken, isAdminOrHr], async (
  * - breakType must be one of: 'Paid', 'Unpaid', 'Extra'
  * - Admins can edit auto-logged-out attendance logs (restriction removed)
  */
-router.put('/attendance/log/:logId', [authenticateToken, isAdminOrHr, invalidateAnalyticsCache], async (req, res) => {
+router.put('/attendance/log/:logId', [authenticateToken, isAdminOrHr, requireAttendanceOthersEdit, invalidateAnalyticsCache], async (req, res) => {
     const { logId } = req.params;
     let { sessions, breaks, notes } = req.body;
 
@@ -863,7 +868,7 @@ router.put('/attendance/log/:logId', [authenticateToken, isAdminOrHr, invalidate
 
 // DELETE /api/admin/attendance/log/:logId
 // Delete an attendance log and all associated sessions and breaks
-router.delete('/attendance/log/:logId', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.delete('/attendance/log/:logId', [authenticateToken, isAdminOrHr, requireFinePermission('attendance.log.delete')], async (req, res) => {
     const { logId } = req.params;
 
     if (!mongoose.Types.ObjectId.isValid(logId)) {
@@ -980,7 +985,7 @@ router.delete('/attendance/log/:logId', [authenticateToken, isAdminOrHr], async 
 
 // POST /api/admin/attendance/override-half-day - Override half-day marking for an attendance log
 // NEW: Accepts overrideReason in request body
-router.post('/attendance/override-half-day', [authenticateToken, isAdminOrHr, invalidateAnalyticsCache], async (req, res) => {
+router.post('/attendance/override-half-day', [authenticateToken, isAdminOrHr, requireFinePermission('attendance.override'), invalidateAnalyticsCache], async (req, res) => {
     try {
         const { attendanceLogId } = req.body;
 
@@ -1199,7 +1204,7 @@ router.post('/attendance/override-half-day', [authenticateToken, isAdminOrHr, in
 
 // PATCH /api/admin/attendance/override/:logId - Update override note
 // Only applies to logs that are already overridden. Updates existing record; no delete.
-router.patch('/attendance/override/:logId', [authenticateToken, isAdminOrHr, invalidateAnalyticsCache], async (req, res) => {
+router.patch('/attendance/override/:logId', [authenticateToken, isAdminOrHr, requireFinePermission('attendance.override'), invalidateAnalyticsCache], async (req, res) => {
     try {
         const logId = req.params.logId;
         const { overrideReason } = req.body;
@@ -1275,7 +1280,7 @@ router.patch('/attendance/override/:logId', [authenticateToken, isAdminOrHr, inv
 
 // POST /api/admin/attendance/remove-override - Clear override and restore system-calculated status
 // Does NOT delete the attendance record. Clears override fields and recalculates status.
-router.post('/attendance/remove-override', [authenticateToken, isAdminOrHr, invalidateAnalyticsCache], async (req, res) => {
+router.post('/attendance/remove-override', [authenticateToken, isAdminOrHr, requireFinePermission('attendance.override'), invalidateAnalyticsCache], async (req, res) => {
     try {
         const { attendanceLogId } = req.body;
         if (!attendanceLogId || !mongoose.Types.ObjectId.isValid(attendanceLogId)) {
@@ -1296,6 +1301,7 @@ router.post('/attendance/remove-override', [authenticateToken, isAdminOrHr, inva
         log.overriddenByAdmin = false;
         log.overrideReason = '';
         log.overrideType = null;
+        log.overrideHolidayName = '';
         log.adminOverride = 'None';
         log.overriddenAt = null;
         log.overriddenBy = null;
@@ -1382,12 +1388,23 @@ router.post('/attendance/remove-override', [authenticateToken, isAdminOrHr, inva
 const { generateDateRange } = require('../../utils/attendanceStatusResolver');
 
 // POST /api/admin/attendance/bulk-override - Global form-based override: apply to all or selected employees, date/range
-router.post('/attendance/bulk-override', [authenticateToken, isAdminOrHr, invalidateAnalyticsCache], async (req, res) => {
+router.post('/attendance/bulk-override', [authenticateToken, isAdminOrHr, requireFinePermission('attendance.override'), invalidateAnalyticsCache], async (req, res) => {
     try {
-        const { employeeScope, startDate, endDate, overrideType, overrideNote, clockIn, clockOut } = req.body;
+        const { employeeScope, startDate, endDate, overrideType, overrideNote, clockIn, clockOut, holidayName } = req.body;
 
         if (!overrideType || !['fullday', 'halfday', 'holiday', 'leave'].includes(overrideType)) {
             return res.status(400).json({ success: false, error: 'overrideType is required and must be one of: fullday, halfday, holiday, leave.' });
+        }
+
+        let holidayNameStr = '';
+        if (overrideType === 'holiday') {
+            holidayNameStr = typeof holidayName === 'string' ? holidayName.trim().replace(/\s+/g, ' ') : '';
+            if (!holidayNameStr || holidayNameStr.length > 100) {
+                return res.status(400).json({
+                    success: false,
+                    error: 'holidayName is required when overrideType is holiday, and must be 1–100 characters.'
+                });
+            }
         }
         if (!overrideNote || typeof overrideNote !== 'string' || overrideNote.trim().length === 0) {
             return res.status(400).json({ success: false, error: 'overrideNote is required and must be a non-empty string.' });
@@ -1488,7 +1505,8 @@ router.post('/attendance/bulk-override', [authenticateToken, isAdminOrHr, invali
 
         const adminOverrideLabel = overrideType === 'fullday' ? 'Override Full Day' : overrideType === 'holiday' ? 'Override Holiday' : overrideType === 'leave' ? 'Override Leave' : 'Override Half Day';
         const isHalfDay = overrideType === 'halfday';
-        const status = overrideType === 'leave' ? 'Leave' : (isHalfDay ? 'Half-day' : 'On-time');
+        const isHolidayOverride = overrideType === 'holiday';
+        const status = overrideType === 'leave' ? 'Leave' : (isHolidayOverride ? 'Holiday' : (isHalfDay ? 'Half-day' : 'On-time'));
 
         // PERFORMANCE FIX: Pre-load ALL existing logs for all employees × all dates in ONE query.
         // Previously: nested for-loops with findOne per (employee, date) = up to 1,400 DB queries.
@@ -1591,6 +1609,7 @@ router.post('/attendance/bulk-override', [authenticateToken, isAdminOrHr, invali
                     overriddenByAdmin: true,
                     overrideType,
                     overrideReason: note,
+                    overrideHolidayName: isHolidayOverride ? holidayNameStr : '',
                     adminOverride: adminOverrideLabel,
                     overriddenAt: overrideTimestamp,
                     overriddenBy: adminUserId,
@@ -1604,6 +1623,11 @@ router.post('/attendance/bulk-override', [authenticateToken, isAdminOrHr, invali
                     // Detach any leave reference when conflict was resolved above
                     ...(existingLog?.leaveRequest && overrideType !== 'leave' ? { leaveRequest: null } : {})
                 };
+
+                // Holiday with no punches must not invent a full shift of working hours.
+                if (isHolidayOverride && !existingLog?.clockInTime) {
+                    updateFields.totalWorkingHours = 0;
+                }
 
                 // Optional timer selection: set clock times without recalculating status away from override
                 if (clockInStr && clockOutStr) {
@@ -1710,11 +1734,16 @@ router.post('/attendance/bulk-override', [authenticateToken, isAdminOrHr, invali
                 endDate: effectiveEnd,
                 overrideType,
                 overrideNote: note,
+                holidayName: isHolidayOverride ? holidayNameStr : undefined,
                 appliedCount,
                 clockIn: clockInStr || undefined,
                 clockOut: clockOutStr || undefined,
-                details: `Bulk override: ${overrideType} for ${appliedCount} record(s) from ${start} to ${end}${clockInStr ? ` (${clockInStr}-${clockOutStr})` : ''}.`,
+                details: `Bulk override: ${overrideType}${isHolidayOverride ? ` (${holidayNameStr})` : ''} for ${appliedCount} record(s) from ${start} to ${end}${clockInStr ? ` (${clockInStr}-${clockOutStr})` : ''}.`,
             });
+        } catch (e) { /* ignore */ }
+
+        try {
+            require('../../utils/cache').deletePattern('muster_roll:*');
         } catch (e) { /* ignore */ }
 
         return res.status(200).json({
@@ -1731,7 +1760,7 @@ router.post('/attendance/bulk-override', [authenticateToken, isAdminOrHr, invali
 // POST /api/admin/attendance/absent-to-leave
 // Convert absent days to leave for permanent employees (employmentStatus = 'Permanent').
 // Deducts leave balance per employee. Only processes days where the employee was absent.
-router.post('/attendance/absent-to-leave', [authenticateToken, isAdminOrHr, invalidateAnalyticsCache], async (req, res) => {
+router.post('/attendance/absent-to-leave', [authenticateToken, isAdminOrHr, requireFinePermission('attendance.absent_to_leave'), invalidateAnalyticsCache], async (req, res) => {
     try {
         const { employeeScope, startDate, endDate, leaveType, maxDaysPerEmployee, overrideNote } = req.body;
 
@@ -1939,7 +1968,7 @@ router.post('/attendance/absent-to-leave', [authenticateToken, isAdminOrHr, inva
 });
 
 // PUT /api/admin/attendance/half-day/:logId - Toggle half-day status for an attendance log
-router.put('/attendance/half-day/:logId', [authenticateToken, isAdminOrHr, invalidateAnalyticsCache], async (req, res) => {
+router.put('/attendance/half-day/:logId', [authenticateToken, isAdminOrHr, requireAttendanceOthersEdit, invalidateAnalyticsCache], async (req, res) => {
     try {
         const { logId } = req.params;
         const { isHalfDay } = req.body;
@@ -2066,7 +2095,7 @@ router.put('/attendance/half-day/:logId', [authenticateToken, isAdminOrHr, inval
  * Recalculate attendance records for a date range to sync with leave requests.
  * Admin-only endpoint for fixing historical data.
  */
-router.post('/attendance/recalculate', [authenticateToken, isAdminOrHr, invalidateAnalyticsCache], async (req, res) => {
+router.post('/attendance/recalculate', [authenticateToken, isAdminOrHr, requireFinePermission('attendance.recalculate'), invalidateAnalyticsCache], async (req, res) => {
     try {
         const { startDate, endDate, userId } = req.body;
 

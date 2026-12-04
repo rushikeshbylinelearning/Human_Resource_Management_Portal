@@ -7,6 +7,8 @@ const router = express.Router();
 
 const authenticateToken = require('../../middleware/authenticateToken');
 const isAdminOrHr = require('../../middleware/requireAdminOrHr');
+const { requireFinePermission } = require('../../middleware/requireFinePermission');
+const requireAdminDashboard = requireFinePermission('attendance.admin.dashboard.view');
 
 const User = require('../../models/User');
 const AttendanceLog = require('../../models/AttendanceLog');
@@ -19,12 +21,23 @@ const { computeCalculatedLogoutTime } = require('../../services/dailyStatusServi
 const { getTodayISTKey, parseISTDate, startOfISTDay, endOfISTDay, getShiftDateTimeIST } = require('../../utils/istTime');
 const { perfLog, verboseLog } = require('../../utils/logLevel');
 const { fetchAbsentTodayEmployees } = require('../../services/dashboardEmployeeLists');
+const { buildDashboardLifecycle } = require('../../services/employmentLifecycleService');
+
+async function attachLifecycle(summary) {
+    if (!summary || typeof summary !== 'object') return summary;
+    try {
+        summary.lifecycle = await buildDashboardLifecycle();
+    } catch (error) {
+        console.error('[dashboard-summary] Lifecycle summary failed:', error.message);
+    }
+    return summary;
+}
 
 // --- DASHBOARD & LOGS ROUTES ---
 
 // Lightweight endpoint for delta updates: pending leaves only (used by socket-driven refresh).
 // Optional cache: TTL 45s; invalidated on leave create/approve/reject/delete.
-router.get('/dashboard-pending-leaves', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.get('/dashboard-pending-leaves', [authenticateToken, isAdminOrHr, requireAdminDashboard], async (req, res) => {
     const today = getTodayISTKey();
     try {
         const cacheService = require('../../services/cacheService');
@@ -75,7 +88,7 @@ function normalizeWhosInListLogoutTo7PM(whosInList, today) {
     });
 }
 
-router.get('/dashboard-summary', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.get('/dashboard-summary', [authenticateToken, isAdminOrHr, requireAdminDashboard], async (req, res) => {
     const startMs = Date.now();
     const today = getTodayISTKey();
     const { includePendingLeaves } = req.query;
@@ -104,6 +117,7 @@ router.get('/dashboard-summary', [authenticateToken, isAdminOrHr], async (req, r
                 absentTodayList,
                 whosInList: normalizeWhosInListLogoutTo7PM(cachedSummary.whosInList, today)
             };
+            await attachLifecycle(normalized);
             return res.json(normalized);
         }
 
@@ -130,6 +144,7 @@ router.get('/dashboard-summary', [authenticateToken, isAdminOrHr], async (req, r
                     absentTodayList,
                     whosInList: normalizeWhosInListLogoutTo7PM(cachedSummary.whosInList, today)
                 };
+                await attachLifecycle(normalizedSummary);
                 return res.json({
                     summary: normalizedSummary,
                     pendingLeaveRequests: Array.isArray(pendingLeaveRequests) ? pendingLeaveRequests : []
@@ -148,6 +163,7 @@ router.get('/dashboard-summary', [authenticateToken, isAdminOrHr], async (req, r
                     absentTodayList,
                     whosInList: normalizeWhosInListLogoutTo7PM(cachedSummary.whosInList, today)
                 };
+                await attachLifecycle(normalizedSummary);
                 return res.json({
                     summary: normalizedSummary,
                     pendingLeaveRequests: []
@@ -494,6 +510,7 @@ router.get('/dashboard-summary', [authenticateToken, isAdminOrHr], async (req, r
             whosInList: normalizeWhosInListLogoutTo7PM(whosInList || [], today),
             recentActivity: recentActivity || []
         };
+        await attachLifecycle(summary);
 
         try {
             cacheService.setDashboardSummary(today, summary);
@@ -542,7 +559,7 @@ router.get('/dashboard-summary', [authenticateToken, isAdminOrHr], async (req, r
 });
 
 // New endpoint to get detailed employee lists for dashboard cards (supports pagination)
-router.get('/dashboard-employees/:type', [authenticateToken, isAdminOrHr], async (req, res) => {
+router.get('/dashboard-employees/:type', [authenticateToken, isAdminOrHr, requireAdminDashboard], async (req, res) => {
     const { type } = req.params;
     const today = getTodayISTKey();
     const page = Math.max(1, parseInt(req.query.page, 10) || 1);

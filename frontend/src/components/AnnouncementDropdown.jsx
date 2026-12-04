@@ -132,8 +132,10 @@ const AnnouncementDropdown = () => {
       }
       
       try {
-        const response = await api.get('/announcements');
-        const messages = response.data;
+        const response = await api.get('/announcements?limit=30');
+        const messages = Array.isArray(response.data)
+          ? response.data
+          : (response.data?.messages || []);
         
         if (messages.length === 0) {
           setHasUnread(false);
@@ -185,15 +187,23 @@ const AnnouncementDropdown = () => {
     }
   }, [lastReadTime, lastReadTimeLoading, open, user]); // Added lastReadTimeLoading dependency
 
-  // Socket reconnection handler - refetch announcements on reconnect
+  // Refetch the badge only after a real reconnect. The first `connect`
+  // already has the unread effect above, and repeating it for every user
+  // at tea-break time was a second full announcement query per desktop.
+  const hadSocketConnectionRef = useRef(false);
   useEffect(() => {
     const handleReconnect = () => {
+      const isReconnect = hadSocketConnectionRef.current;
+      hadSocketConnectionRef.current = true;
+      if (!isReconnect || socket.recovered) return;
+
       if (import.meta.env.DEV) console.log('[AnnouncementDropdown] Socket reconnected, refetching announcements');
-      
-      // Refetch announcements to catch any missed during disconnect
-      api.get('/announcements')
+
+      api.get('/announcements?limit=30')
         .then(response => {
-          const messages = response.data;
+          const messages = Array.isArray(response.data)
+            ? response.data
+            : (response.data?.messages || []);
           
           // Recalculate unread count
           const otherUsersMessages = messages.filter(msg => {

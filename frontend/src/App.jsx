@@ -17,6 +17,7 @@ import PageFallbackSkeleton from './components/PageFallbackSkeleton';
 import MainLayout from './components/MainLayout';
 import ProtectedRoute from './components/ProtectedRoute';
 import PermissionProtectedRoute from './components/PermissionProtectedRoute';
+import FinePermissionRoute from './components/FinePermissionRoute';
 import IdleDetectionProvider from './components/IdleDetectionProvider';
 import { OnboardingProvider } from './context/OnboardingContext';
 import ConditionalPolicyModal from './components/onboarding/ConditionalPolicyModal';
@@ -55,7 +56,6 @@ const RequestsPage = lazy(() => import('./pages/RequestsPage'));
 const AdminRequestsPage = lazy(() => import('./pages/AdminRequestsPage'));
 const HolidayManagementPage = lazy(() => import('./pages/admin/HolidayManagementPage'));
 const OperationalDashboardPage = lazy(() => import('./pages/OperationalDashboardPage'));
-
 const ProfilePageSkeleton = lazy(() => import('./components/Profile/ProfilePageSkeleton'));
 
 // Delayed fallback component - only shows skeleton after 300ms delay
@@ -77,8 +77,9 @@ const PageLoader = () => (
 
 // Use optimized theme
 
-// DashboardRouter - routes to appropriate dashboard based on user role
-// ProtectedRoute already gates on authStatus === 'unknown', so user is set here.
+// DashboardRouter — Phase 2: prefer permissions over role name.
+// HR with clock-in should get the employee attendance dashboard by default.
+// Admin shell only when attendance.admin.dashboard.view is granted (Admin template).
 const DashboardRouter = () => {
     const { user } = useAuth();
 
@@ -86,8 +87,20 @@ const DashboardRouter = () => {
         return null;
     }
 
-    // Route to appropriate dashboard based on role
-    if (user.role === 'Admin' || user.role === 'HR') {
+    const permissions = Array.isArray(user.permissions) ? user.permissions : [];
+    const canAdminDashboard = permissions.includes('attendance.admin.dashboard.view');
+    const canClockIn = permissions.includes('attendance.clock.in');
+
+    if (canAdminDashboard && !canClockIn) {
+        return <AdminDashboardPage />;
+    }
+    if (canAdminDashboard && user.role === 'Admin') {
+        return <AdminDashboardPage />;
+    }
+    if (canClockIn) {
+        return <EmployeeDashboardPage />;
+    }
+    if (canAdminDashboard || user.role === 'Admin' || user.role === 'HR') {
         return <AdminDashboardPage />;
     }
     return <EmployeeDashboardPage />;
@@ -102,8 +115,9 @@ const OPERATIONS_ALLOWED_PATHS = ['/dashboard', '/attendance-summary', '/operati
 const OperationsAccessGuard = ({ children }) => {
     const { user } = useAuth();
     const location = useLocation();
+    const isOpsRestricted = user?.role === 'Operations' || user?.role === 'Operations Intern';
 
-    if (user?.role === 'Operations' && !OPERATIONS_ALLOWED_PATHS.includes(location.pathname)) {
+    if (isOpsRestricted && !OPERATIONS_ALLOWED_PATHS.includes(location.pathname)) {
         return <Navigate to="/dashboard" replace />;
     }
     return children;
@@ -328,17 +342,23 @@ function App() {
                                         } />
                                         <Route path="/employees" element={
                                             <Suspense fallback={<DelayedFallback><PageLoader type="table" /></DelayedFallback>}>
-                                                <EmployeesPage />
+                                                <FinePermissionRoute permission="employee.view">
+                                                    <EmployeesPage />
+                                                </FinePermissionRoute>
                                             </Suspense>
                                         } />
                                         <Route path="/employees/deactivated" element={
                                             <Suspense fallback={<DelayedFallback><PageLoader type="table" /></DelayedFallback>}>
-                                                <DeactivatedEmployeesPage />
+                                                <FinePermissionRoute permission="employee.view">
+                                                    <DeactivatedEmployeesPage />
+                                                </FinePermissionRoute>
                                             </Suspense>
                                         } />
                                         <Route path="/admin/leaves" element={
                                             <Suspense fallback={<DelayedFallback><PageLoader type="table" /></DelayedFallback>}>
-                                                <AdminLeavesPage />
+                                                <FinePermissionRoute permission="leave.org.view">
+                                                    <AdminLeavesPage />
+                                                </FinePermissionRoute>
                                             </Suspense>
                                         } />
                                         <Route path="/admin/requests" element={<Navigate to="/activity-log?tab=requests" replace />} />
@@ -351,37 +371,48 @@ function App() {
                                         } />
                                         <Route path="/reports" element={
                                             <Suspense fallback={<DelayedFallback><PageLoader /></DelayedFallback>}>
-                                                <PermissionProtectedRoute requiredPermission="viewReports">
+                                                <FinePermissionRoute permission="reports.view">
                                                     <ReportsPage />
-                                                </PermissionProtectedRoute>
+                                                </FinePermissionRoute>
                                             </Suspense>
                                         } />
                                         <Route path="/activity-log" element={<Navigate to="/operational-dashboard" replace />} />
                                         <Route path="/admin/attendance-summary" element={
                                             <Suspense fallback={<DelayedFallback><PageLoader /></DelayedFallback>}>
-                                                <AdminAttendanceSummaryPage />
+                                                <FinePermissionRoute permission="attendance.summary.others.view">
+                                                    <AdminAttendanceSummaryPage />
+                                                </FinePermissionRoute>
                                             </Suspense>
                                         } />
                                         <Route path="/scheduling-management" element={
                                             <Suspense fallback={<DelayedFallback><PageLoader /></DelayedFallback>}>
-                                                <SchedulingManagementPage />
+                                                <FinePermissionRoute anyOf={['shifts.view', 'locations.view', 'holidays.manage']}>
+                                                    <SchedulingManagementPage />
+                                                </FinePermissionRoute>
                                             </Suspense>
                                         } />
+                                        <Route path="/admin/roles" element={<Navigate to="/manage-section" replace />} />
                                         <Route path="/shifts" element={<Navigate to="/scheduling-management" replace />} />
                                         <Route path="/office-locations" element={<Navigate to="/scheduling-management" replace />} />
                                         <Route path="/manage-section" element={
                                             <Suspense fallback={<DelayedFallback><PageLoader /></DelayedFallback>}>
-                                                <ManageSectionPage />
+                                                <FinePermissionRoute anyOf={['users.permissions.override', 'roles.permissions.manage', 'roles.view']}>
+                                                    <ManageSectionPage />
+                                                </FinePermissionRoute>
                                             </Suspense>
                                         } />
                                         <Route path="/probation" element={
                                             <Suspense fallback={<DelayedFallback><PageLoader /></DelayedFallback>}>
-                                                <ProbationPage />
+                                                <FinePermissionRoute permission="probation.view">
+                                                    <ProbationPage />
+                                                </FinePermissionRoute>
                                             </Suspense>
                                         } />
                                         <Route path="/employee-muster-roll" element={
                                             <Suspense fallback={<DelayedFallback><PageLoader /></DelayedFallback>}>
-                                                <EmployeeMusterRollPage />
+                                                <FinePermissionRoute permission="attendance.muster.view">
+                                                    <EmployeeMusterRollPage />
+                                                </FinePermissionRoute>
                                             </Suspense>
                                         } />
                                         <Route path="/admin/leaves/more-options/leaves-tracker" element={

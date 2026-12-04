@@ -137,8 +137,9 @@ export const usePermissions = () => {
     },
 
     viewLiveAttendance: () => {
-      if (['Admin', 'HR'].includes(user?.role)) {
-        return false;
+      // Phase 2: permission list from /me takes precedence (HR template includes live.view)
+      if (Array.isArray(user?.permissions) && user.permissions.includes('attendance.live.view')) {
+        return true;
       }
       return permissions.canViewLiveAttendance === true;
     },
@@ -208,7 +209,7 @@ export const usePermissions = () => {
         || permissions.canAssignITSupport === true
       );
     },
-  }), [permissions, user?.role, user?.leavesSectionEnabled]);
+  }), [permissions, user?.role, user?.leavesSectionEnabled, user?.permissions]);
 
   // Break management helpers - Time-based restrictions
   const breakLimits = useMemo(() => {
@@ -309,7 +310,7 @@ export const usePermissions = () => {
     isAdmin: () => user?.role === 'Admin',
     isHR: () => user?.role === 'HR',
     isEmployee: () => user?.role === 'Employee',
-    isIntern: () => user?.role === 'Intern',
+    isIntern: () => ['Intern', 'Operations Intern', 'Management Intern', 'HR Intern'].includes(user?.role),
     isOperations: () => user?.role === 'Operations',
     
     // Admin-only features

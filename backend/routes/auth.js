@@ -273,6 +273,9 @@ router.post('/login', validateLogin, loginGeofencingMiddleware, async (req, res)
                 email: user.email,
                 role: user.role,
                 employmentStatus: user.employmentStatus,
+                probationStatus: user.probationStatus || null,
+                probationDecision: user.probationDecision || null,
+                internshipDecision: user.internshipDecision || null,
                 domain: user.domain,
                 designation: user.designation,
                 department: user.department,
@@ -523,6 +526,9 @@ router.get('/me', async (req, res) => {
             email: user.email,
             role: user.role,
             employmentStatus: user.employmentStatus,
+            probationStatus: user.probationStatus || null,
+            probationDecision: user.probationDecision || null,
+            internshipDecision: user.internshipDecision || null,
             domain: user.domain,
             designation: user.designation,
             department: user.department,
@@ -564,6 +570,11 @@ router.get('/me', async (req, res) => {
                 autoBreakOnInactivity: false,
                 inactivityThresholdMinutes: 5
             },
+            primaryRoleId: user.primaryRoleId || null,
+            permissionVersion: user.permissionVersion || 0,
+            permissions: [],
+            primaryRoleSlug: null,
+            permissionSource: null,
             shift: user.shiftGroup ? {
                 id: user.shiftGroup._id,
                 name: user.shiftGroup.shiftName,
@@ -574,6 +585,19 @@ router.get('/me', async (req, res) => {
             } : null,
             onboarding: user.onboarding || {}
         };
+
+        // Phase 1: attach effective RBAC permissions (additive; safe if seed not run yet)
+        try {
+            const AuthorizationService = require('../services/AuthorizationService');
+            const rbacPayload = await AuthorizationService.getPermissionsForMePayload(userId);
+            userResponse.permissions = rbacPayload.permissions;
+            userResponse.permissionVersion = rbacPayload.permissionVersion;
+            userResponse.primaryRoleSlug = rbacPayload.primaryRoleSlug;
+            userResponse.permissionSource = rbacPayload.permissionSource;
+        } catch (rbacError) {
+            console.warn('[/me] RBAC permission resolve failed (non-fatal):', rbacError.message);
+            userResponse.permissions = [];
+        }
 
         // Cache the user data
         cacheService.setUser(userId, userResponse);
@@ -619,6 +643,10 @@ router.get('/callback', async (req, res) => {
             employeeCode: user.employeeCode,
             email: user.email,
             role: user.role,
+            employmentStatus: user.employmentStatus,
+            probationStatus: user.probationStatus || null,
+            probationDecision: user.probationDecision || null,
+            internshipDecision: user.internshipDecision || null,
             domain: user.domain,
             designation: user.designation,
             department: user.department,
@@ -1091,6 +1119,10 @@ router.post('/sso-consume', async (req, res) => {
             employeeCode: user.employeeCode,
             email: user.email,
             role: user.role,
+            employmentStatus: user.employmentStatus,
+            probationStatus: user.probationStatus || null,
+            probationDecision: user.probationDecision || null,
+            internshipDecision: user.internshipDecision || null,
             domain: user.domain,
             designation: user.designation,
             department: user.department,

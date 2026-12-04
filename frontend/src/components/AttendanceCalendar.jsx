@@ -174,7 +174,7 @@ const DayCell = memo(({ day, onDayClick, onDayContextMenu, holiday, leave }) => 
             
             {day.status === 'holiday' && (
                 <div className="attendance-status holiday">
-                    <div className="holiday-name">{holiday?.name}</div>
+                    <div className="holiday-name">{holiday?.name || 'Holiday'}</div>
                 </div>
             )}
             
@@ -278,7 +278,7 @@ const AttendanceCalendar = ({ logs, currentDate, onDayClick, onDayContextMenu })
             
             if (isCurrentMonth) {
                 // Map status to calendar status codes
-                if (statusInfo.status.startsWith('Holiday -')) {
+                if (statusInfo.status.startsWith('Holiday -') || statusInfo.status === 'Holiday') {
                     status = 'holiday';
                 } else if (statusInfo.status === 'Comp Off') {
                     status = 'comp-off';
@@ -373,7 +373,15 @@ const AttendanceCalendar = ({ logs, currentDate, onDayClick, onDayContextMenu })
                 // CRITICAL FIX: Get leaveInfo from log - backend always sends leaveInfo in log object
                 // even when there's no attendance log (backend creates log entry for each date)
                 leave: log?.leaveInfo || null,
-                holiday: log?.holidayInfo || null
+                holiday: log?.holidayInfo
+                    || (status === 'holiday'
+                        ? {
+                            name: (log?.overrideHolidayName && String(log.overrideHolidayName).trim())
+                                || (statusInfo.status.startsWith('Holiday - ')
+                                    ? statusInfo.status.slice('Holiday - '.length).trim()
+                                    : 'Holiday')
+                          }
+                        : null)
             });
             
             current.setDate(current.getDate() + 1);
